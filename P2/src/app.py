@@ -363,7 +363,7 @@ def bloque_fichas(titulo_txt, elementos, color, total=None, col=None):
 
 
 # =============================================================================
-# DIAGRAMA DE AUTÓMATAS (solo visualización)
+# DIAGRAMA DE AUTÓMATAS (visualización interactiva + resaltado de simulación)
 # =============================================================================
 def _unitario(vx, vy):
     d = math.hypot(vx, vy) or 1.0
@@ -375,24 +375,9 @@ def _punto_en_borde(centro, hacia, radio):
     return (centro[0] + ux * radio, centro[1] + uy * radio)
 
 
-def geometria_diagrama(auto):
-    """
-    Calcula dónde va cada estado y cada flecha (sin depender de Flet).
-    Los estados se ordenan por capas (BFS desde el estado inicial), de izquierda a derecha.
-    Devuelve (primitivas, etiquetas, ancho, alto, desplazamiento_x, desplazamiento_y).
-    """
-    estados = sorted(auto.estados, key=clave_estado)
+def _calcular_layout_inicial(estados, inicial, aristas, sep_x, sep_y):
+    """Calcula las posiciones iniciales por capas (BFS desde el estado inicial)."""
     conjunto = set(estados)
-    finales = set(obtener_finales(auto))
-    inicial = auto.estado_inicial
-
-    # Aristas agrupadas: (origen, destino) -> símbolos
-    aristas = {}
-    for (origen, simbolo), destinos in auto.transiciones.items():
-        for destino in _como_conjunto(destinos):
-            if origen in conjunto and destino in conjunto:
-                aristas.setdefault((origen, destino), set()).add(etiqueta_simbolo(simbolo))
-
     sucesores = {e: [] for e in estados}
     predecesores = {e: [] for e in estados}
     for (o, d) in aristas:
@@ -400,7 +385,6 @@ def geometria_diagrama(auto):
             sucesores[o].append(d)
             predecesores[d].append(o)
 
-    # Capas por BFS
     capa = {}
     if inicial in conjunto:
         capa[inicial] = 0
@@ -411,23 +395,17 @@ def geometria_diagrama(auto):
                 if v not in capa:
                     capa[v] = capa[u] + 1
                     cola.append(v)
+
     capa_sueltos = (max(capa.values()) if capa else -1) + 1
     for e in estados:
         if e not in capa:
-            capa[e] = capa_sueltos  # estados inalcanzables, al final
+            capa[e] = capa_sueltos
+
     n_capas = max(capa.values()) + 1
     capas = [[] for _ in range(n_capas)]
     for e in estados:
         capas[capa[e]].append(e)
 
-    # Tamaños según la longitud de los nombres
-    max_nombre = max(len(str(e)) for e in estados)
-    radio = min(42.0, max(24.0, 4.6 * max_nombre + 8))
-    fuente = 14 if max_nombre <= 3 else 12 if max_nombre <= 5 else 11 if max_nombre <= 7 else 10
-    sep_x = 2 * radio + 180
-    sep_y = 2 * radio + 120
-
-    # Posiciones: cada capa centrada verticalmente, ordenada por el promedio de sus predecesores
     ypos = {}
 
     def promedio_pred(e, k):
@@ -439,24 +417,45 @@ def geometria_diagrama(auto):
             lista.sort(key=lambda e, k=k: promedio_pred(e, k))
         for i, e in enumerate(lista):
             ypos[e] = (i - (len(lista) - 1) / 2) * sep_y
-    pos = {e: (capa[e] * sep_x, ypos[e]) for e in estados}
-    indice = {e: capas[capa[e]].index(e) for e in estados}
+
+    return {e: (capa[e] * sep_x, ypos[e]) for e in estados}
+
+
+def geometria_diagrama(auto, posiciones=None, estados_activos=None, aristas_activas=None):
+    """
+    Calcula la geometría del autómata usando exclusivamente flechas rectas.
+    Permite resaltar un conjunto de `estados_activos` y `aristas_activas` (pares (origen, destino)).
+    Devuelve (primitivas, etiquetas, ancho, alto, desplazamiento_x, desplazamiento_y).
+    """
+    estados = sorted(auto.estados, key=clave_estado)
+    conjunto = set(estados)
+    finales = set(obtener_finales(auto))
+    inicial = auto.estado_inicial
+    activos_set = set(estados_activos) if estados_activos else set()
+    aristas_set = set(aristas_activas) if aristas_activas else set()
+
+    # Aristas agrupadas: (origen, destino) -> símbolos
+    aristas = {}
+    for (origen, simbolo), destinos in auto.transiciones.items():
+        for destino in _como_conjunto(destinos):
+            if origen in conjunto and destino in conjunto:
+                aristas.setdefault((origen, destino), set()).add(etiqueta_simbolo(simbolo))
+
+    # Tamaños según la longitud de los nombres
+    max_nombre = max((len(str(e)) for e in estados), default=1)
+    radio = min(42.0, max(24.0, 4.6 * max_nombre + 8))
+    fuente = 14 if max_nombre <= 3 else 12 if max_nombre <= 5 else 11 if max_nombre <= 7 else 10
+    sep_x = 2 * radio + 180
+    sep_y = 2 * radio + 120
+
+    es_manual = posiciones is not None and all(e in posiciones for e in estados)
+    if es_manual:
+        pos = {e: tuple(posiciones[e]) for e in estados}
+    else:
+        pos = _calcular_layout_inicial(estados, inicial, aristas, sep_x, sep_y)
 
     def radio_ext(e):
         return radio + (5 if e in finales else 0)
-
-    def altura_curva(o, d):
-        salto = abs(capa[d] - capa[o])
-        if (d, o) in aristas:
-            return 42.0
-        if capa[d] < capa[o]:
-            return min(150.0, 46.0 + 16.0 * salto)
-        if capa[d] == capa[o]:
-            sep = abs(indice[d] - indice[o])
-            return 0.0 if sep == 1 else min(120.0, 36.0 * sep)
-        if salto > 1:
-            return min(130.0, 28.0 + 14.0 * salto)
-        return 0.0
 
     prims = []
     etiquetas = []
@@ -469,89 +468,103 @@ def geometria_diagrama(auto):
         lim[2] = max(lim[2], x + mx)
         lim[3] = max(lim[3], y + my)
 
-    def poner_etiqueta(x, y, texto):
-        etiquetas.append((x, y, texto))
+    def poner_etiqueta(x, y, texto, activa=False):
+        etiquetas.append((x, y, texto, activa))
         abarcar(x, y, (len(texto) * 7.0 + 12) / 2, 9)
 
     # Estados
     for e in estados:
         x, y = pos[e]
-        prims.append(("estado", x, y, radio, e == inicial, e in finales, str(e), fuente))
-        abarcar(x, y, radio_ext(e) + 2)
+        es_activo = e in activos_set
+        prims.append(("estado", x, y, radio, e == inicial, e in finales, str(e), fuente, es_activo))
+        abarcar(x, y, radio_ext(e) + (6 if es_activo else 2))
         if e == inicial:
             prims.append(("inicial", (x - radio_ext(e) - 1, y)))
             abarcar(x - radio_ext(e) - 42, y)
 
-    # Transiciones
+    # Transiciones (todas con segmentos rectos)
     orden = sorted(aristas.items(), key=lambda kv: (clave_estado(kv[0][0]), clave_estado(kv[0][1])))
     for (o, d), simbolos in orden:
         texto = ",".join(sorted(simbolos, key=lambda s: (s == "λ", s)))
         ro, rd = radio_ext(o), radio_ext(d)
+        es_activa = (o, d) in aristas_set
 
-        if o == d:  # bucle sobre el mismo estado
+        if o == d:  # Bucle sobre el mismo estado como polilínea recta de 3 tramos
             x, y = pos[o]
-            # El bucle va hacia el lado con menos aristas verticales (arriba por defecto)
             arriba = sum(
-                1 for n in capas[capa[o]]
-                if n != o and indice[n] < indice[o] and ((o, n) in aristas or (n, o) in aristas)
+                1 for n in estados
+                if n != o and abs(pos[n][0] - x) < ro * 2 and pos[n][1] < y
+                and ((o, n) in aristas or (n, o) in aristas)
             )
             abajo = sum(
-                1 for n in capas[capa[o]]
-                if n != o and indice[n] > indice[o] and ((o, n) in aristas or (n, o) in aristas)
+                1 for n in estados
+                if n != o and abs(pos[n][0] - x) < ro * 2 and pos[n][1] > y
+                and ((o, n) in aristas or (n, o) in aristas)
             )
             s = 1.0 if arriba > abajo else -1.0
-            a = (x - 0.5 * ro, y + s * 0.866 * ro)
-            b = (x + 0.5 * ro, y + s * 0.866 * ro)
-            c1 = (x - 36, y + s * (ro + 46))
-            c2 = (x + 36, y + s * (ro + 46))
-            ux, uy = _unitario(b[0] - c2[0], b[1] - c2[1])
-            fin = (b[0] - ux * 6, b[1] - uy * 6)
-            prims.append(("cubica", a, c1, c2, fin))
-            prims.append(("flecha", b, (ux, uy)))
-            cima = y + s * (0.9665 * ro + 34.5)
-            abarcar(x, cima + s * 14, 20)
-            poner_etiqueta(x, cima + s * 12, texto)
+            p0 = (x - 0.5 * ro, y + s * 0.866 * ro)
+            p1 = (x - 22.0, y + s * (ro + 34.0))
+            p2 = (x + 22.0, y + s * (ro + 34.0))
+            tip = (x + 0.5 * ro, y + s * (0.866 * ro + 1.0))
+            ux, uy = _unitario(tip[0] - p2[0], tip[1] - p2[1])
+            fin = (tip[0] - ux * 6.0, tip[1] - uy * 6.0)
+
+            prims.append(("polilinea", [p0, p1, p2, fin], es_activa))
+            prims.append(("flecha", tip, (ux, uy), es_activa))
+            abarcar(p1[0], p1[1], 4)
+            abarcar(p2[0], p2[1], 4)
+            poner_etiqueta(x, y + s * (ro + 46.0), texto, es_activa)
             continue
 
         (x0, y0), (x1, y1) = pos[o], pos[d]
         vx, vy = x1 - x0, y1 - y0
         dist = math.hypot(vx, vy) or 1.0
-        nx, ny = -vy / dist, vx / dist
-        h = altura_curva(o, d)
-        cx, cy = (x0 + x1) / 2 + nx * h, (y0 + y1) / 2 + ny * h
-        ini = _punto_en_borde(pos[o], (cx, cy), ro)
-        tip = _punto_en_borde(pos[d], (cx, cy), rd + 1)
-        ux, uy = _unitario(tip[0] - cx, tip[1] - cy)
-        fin = (tip[0] - ux * 6, tip[1] - uy * 6)
+        ux, uy = vx / dist, vy / dist
+        nx, ny = -uy, ux
 
-        if h == 0:
-            prims.append(("linea", ini, fin))
-            medio = ((ini[0] + fin[0]) / 2, (ini[1] + fin[1]) / 2)
-            if ny > 0.001:
-                signo = -1.0
-            elif ny < -0.001:
-                signo = 1.0
-            else:
-                signo = 1.0 if nx < 0 else -1.0
-        else:
-            prims.append(("cuadratica", ini, (cx, cy), fin))
-            medio = (
-                0.25 * ini[0] + 0.5 * cx + 0.25 * fin[0],
-                0.25 * ini[1] + 0.5 * cy + 0.25 * fin[1],
-            )
-            signo = 1.0 if h > 0 else -1.0
-        prims.append(("flecha", tip, (ux, uy)))
+        bidireccional = (d, o) in aristas
+        desp = 11.0 if bidireccional else 0.0
+
+        dx_o = math.sqrt(max(0.0, ro * ro - desp * desp))
+        dx_d = math.sqrt(max(0.0, (rd + 1.0) ** 2 - desp * desp))
+
+        ini = (x0 + nx * desp + ux * dx_o, y0 + ny * desp + uy * dx_o)
+        tip = (x1 + nx * desp - ux * dx_d, y1 + ny * desp - uy * dx_d)
+        fin = (tip[0] - ux * 6.0, tip[1] - uy * 6.0)
+
+        prims.append(("linea", ini, fin, es_activa))
+        prims.append(("flecha", tip, (ux, uy), es_activa))
         abarcar(ini[0], ini[1])
         abarcar(tip[0], tip[1])
-        poner_etiqueta(medio[0] + nx * signo * 12, medio[1] + ny * signo * 12, texto)
 
-    margen = 30.0
-    ancho_real = lim[2] - lim[0]
-    alto_real = lim[3] - lim[1]
-    ancho = max(560.0, ancho_real + 2 * margen)
-    alto = max(260.0, alto_real + 2 * margen)
-    ox = (ancho - ancho_real) / 2 - lim[0]
-    oy = (alto - alto_real) / 2 - lim[1]
+        medio = ((ini[0] + tip[0]) / 2, (ini[1] + tip[1]) / 2)
+        if bidireccional:
+            signo = 1.0
+        elif ny > 0.001:
+            signo = -1.0
+        elif ny < -0.001:
+            signo = 1.0
+        else:
+            signo = 1.0 if nx < 0 else -1.0
+        poner_etiqueta(medio[0] + nx * signo * 13.0, medio[1] + ny * signo * 13.0, texto, es_activa)
+
+    margen = 36.0
+    if es_manual:
+        ancho = max(560.0, lim[2] + margen)
+        alto = max(260.0, lim[3] + margen)
+        ox, oy = 0.0, 0.0
+    else:
+        ancho_real = lim[2] - lim[0]
+        alto_real = lim[3] - lim[1]
+        ancho = max(560.0, ancho_real + 2 * margen)
+        alto = max(260.0, alto_real + 2 * margen)
+        ox = (ancho - ancho_real) / 2 - lim[0]
+        oy = (alto - alto_real) / 2 - lim[1]
+        if posiciones is not None:
+            posiciones.clear()
+            for e, (x, y) in pos.items():
+                posiciones[e] = (x + ox, y + oy)
+
     return prims, etiquetas, ancho, alto, ox, oy
 
 
@@ -564,7 +577,7 @@ def _texto_canvas(x, y, valor, size, color, negrita=False):
     )
     try:
         return cv.Text(x, y, valor, style=estilo, alignment=ft.alignment.center)
-    except TypeError:  # versiones sin 'alignment': centrado aproximado
+    except TypeError:
         ancho = len(valor) * size * 0.58
         return cv.Text(x - ancho / 2, y - size * 0.6, valor, style=estilo)
 
@@ -584,45 +597,42 @@ def _flecha_canvas(punta, direccion, color, largo=11.0, semiancho=4.8):
     )
 
 
-def construir_shapes(prims, etiquetas, ox, oy):
+def construir_shapes(prims, etiquetas, ox, oy, color_resaltado=AMBAR, es_final_aceptado=False):
     """Convierte la geometría calculada en figuras de flet.canvas."""
     trazo = ft.Paint(color=C_ARISTA, stroke_width=1.8, style=ft.PaintingStyle.STROKE)
+    trazo_activo = ft.Paint(color=color_resaltado, stroke_width=3.2, style=ft.PaintingStyle.STROKE)
     trazo_inicial = ft.Paint(color=ACENTO, stroke_width=2.2, style=ft.PaintingStyle.STROKE)
 
     def P(p):
         return (p[0] + ox, p[1] + oy)
 
-    capa_aristas, capa_nodos, capa_flechas, capa_texto = [], [], [], []
+    capa_aristas, capa_aristas_activas = [], []
+    capa_nodos, capa_flechas, capa_texto = [], [], []
 
     for p in prims:
         tipo = p[0]
         if tipo == "linea":
-            a, b = P(p[1]), P(p[2])
-            capa_aristas.append(cv.Line(a[0], a[1], b[0], b[1], paint=trazo))
-        elif tipo == "cuadratica":
-            a, c, b = P(p[1]), P(p[2]), P(p[3])
-            capa_aristas.append(
-                cv.Path(
-                    elements=[
-                        cv.Path.MoveTo(a[0], a[1]),
-                        cv.Path.QuadraticTo(c[0], c[1], b[0], b[1], 1),
-                    ],
-                    paint=trazo,
-                )
-            )
-        elif tipo == "cubica":
-            a, c1, c2, b = P(p[1]), P(p[2]), P(p[3]), P(p[4])
-            capa_aristas.append(
-                cv.Path(
-                    elements=[
-                        cv.Path.MoveTo(a[0], a[1]),
-                        cv.Path.CubicTo(c1[0], c1[1], c2[0], c2[1], b[0], b[1]),
-                    ],
-                    paint=trazo,
-                )
-            )
+            a, b, activa = P(p[1]), P(p[2]), p[3]
+            destino = capa_aristas_activas if activa else capa_aristas
+            destino.append(cv.Line(a[0], a[1], b[0], b[1], paint=trazo_activo if activa else trazo))
+        elif tipo == "polilinea":
+            pts, activa = [P(pt) for pt in p[1]], p[2]
+            elementos = [cv.Path.MoveTo(pts[0][0], pts[0][1])]
+            for pt in pts[1:]:
+                elementos.append(cv.Path.LineTo(pt[0], pt[1]))
+            destino = capa_aristas_activas if activa else capa_aristas
+            destino.append(cv.Path(elements=elementos, paint=trazo_activo if activa else trazo))
         elif tipo == "flecha":
-            capa_flechas.append(_flecha_canvas(P(p[1]), p[2], C_ARISTA))
+            activa = p[3]
+            capa_flechas.append(
+                _flecha_canvas(
+                    P(p[1]),
+                    p[2],
+                    color_resaltado if activa else C_ARISTA,
+                    largo=13.0 if activa else 11.0,
+                    semiancho=5.6 if activa else 4.8,
+                )
+            )
         elif tipo == "inicial":
             punta = P(p[1])
             capa_aristas.append(
@@ -630,40 +640,94 @@ def construir_shapes(prims, etiquetas, ox, oy):
             )
             capa_flechas.append(_flecha_canvas(punta, (1.0, 0.0), ACENTO))
         elif tipo == "estado":
-            _, x, y, r, es_ini, es_fin, nombre, fuente = p
+            _, x, y, r, es_ini, es_fin, nombre, fuente, es_activo = p
             x, y = x + ox, y + oy
-            relleno = C_NODO_INICIAL if es_ini else (C_NODO_FINAL if es_fin else C_NODO)
-            borde = VERDE if es_fin else ACENTO
+            if es_activo:
+                c_dest = VERDE if (es_final_aceptado and es_fin) else color_resaltado
+                relleno = mezclar(c_dest, TARJETA, 0.34)
+                borde = c_dest
+                grosor = 3.6
+                # Halo exterior para distinguir claramente estados activos
+                r_halo = r + (9 if es_fin else 4)
+                capa_nodos.append(
+                    cv.Circle(
+                        x, y, r_halo,
+                        paint=ft.Paint(
+                            color=mezclar(c_dest, LIENZO, 0.45),
+                            stroke_width=1.8,
+                            style=ft.PaintingStyle.STROKE,
+                        ),
+                    )
+                )
+            else:
+                relleno = C_NODO_INICIAL if es_ini else (C_NODO_FINAL if es_fin else C_NODO)
+                borde = VERDE if es_fin else ACENTO
+                grosor = 2.2
+
             capa_nodos.append(cv.Circle(x, y, r, paint=ft.Paint(color=relleno, style=ft.PaintingStyle.FILL)))
             capa_nodos.append(
-                cv.Circle(x, y, r, paint=ft.Paint(color=borde, stroke_width=2.2, style=ft.PaintingStyle.STROKE))
+                cv.Circle(x, y, r, paint=ft.Paint(color=borde, stroke_width=grosor, style=ft.PaintingStyle.STROKE))
             )
             if es_fin:
                 capa_nodos.append(
                     cv.Circle(
                         x, y, r + 5,
-                        paint=ft.Paint(color=borde, stroke_width=2.0, style=ft.PaintingStyle.STROKE),
+                        paint=ft.Paint(color=borde, stroke_width=grosor, style=ft.PaintingStyle.STROKE),
                     )
                 )
             capa_nodos.append(_texto_canvas(x, y, nombre, fuente, TEXTO, True))
 
     fondo_etiqueta = ft.Paint(color=LIENZO, style=ft.PaintingStyle.FILL)
-    for (x, y, texto) in etiquetas:
+    fondo_etiqueta_activa = ft.Paint(color=mezclar(color_resaltado, LIENZO, 0.22), style=ft.PaintingStyle.FILL)
+    borde_etiqueta_activa = ft.Paint(
+        color=color_resaltado, stroke_width=1.2, style=ft.PaintingStyle.STROKE
+    )
+    for (x, y, texto, activa) in etiquetas:
         x, y = x + ox, y + oy
         ancho = len(texto) * 7.0 + 12
         capa_texto.append(
-            cv.Rect(x - ancho / 2, y - 9, ancho, 18, border_radius=ft.border_radius.all(5), paint=fondo_etiqueta)
+            cv.Rect(
+                x - ancho / 2,
+                y - 9,
+                ancho,
+                18,
+                border_radius=ft.border_radius.all(5),
+                paint=fondo_etiqueta_activa if activa else fondo_etiqueta,
+            )
         )
-        capa_texto.append(_texto_canvas(x, y, texto, 12, C_ETIQUETA))
+        if activa:
+            capa_texto.append(
+                cv.Rect(
+                    x - ancho / 2,
+                    y - 9,
+                    ancho,
+                    18,
+                    border_radius=ft.border_radius.all(5),
+                    paint=borde_etiqueta_activa,
+                )
+            )
+        capa_texto.append(
+            _texto_canvas(x, y, texto, 12, color_resaltado if activa else C_ETIQUETA, negrita=activa)
+        )
 
-    return capa_aristas + capa_nodos + capa_flechas + capa_texto
+    return capa_aristas + capa_aristas_activas + capa_nodos + capa_flechas + capa_texto
 
 
 class PanelDiagrama:
-    """Tarjeta que dibuja un autómata y muestra su tipo: AFD, AFN, AFN-λ."""
+    """Tarjeta que dibuja un autómata interactivo (arrastrable) y resalta estados/transiciones."""
 
     def __init__(self, titulo_panel, col=None):
-        self.objeto = None  # último autómata dibujado (se compara por identidad)
+        self.objeto = None
+        self.posiciones = {}
+        self.radios = {}
+        self.lienzo = None
+        self._estado_arrastrado = None
+        self._desfase_arrastre = (0.0, 0.0)
+        self.estados_activos = set()
+        self.aristas_activas = set()
+        self.color_resaltado = AMBAR
+        self.es_final_aceptado = False
+
         self.txt_badge = ft.Text("", size=11, weight=ft.FontWeight.BOLD)
         self.badge = ft.Container(
             content=self.txt_badge,
@@ -672,6 +736,14 @@ class PanelDiagrama:
             visible=False,
         )
         self.txt_meta = ft.Text("", size=12, color=TENUE)
+        self.btn_reacomodar = ft.IconButton(
+            icon=ft.icons.REFRESH,
+            icon_size=16,
+            icon_color=TENUE,
+            tooltip="Restablecer acomodo",
+            visible=False,
+            on_click=self._reacomodar,
+        )
         self.zona = ft.Container(
             content=self._vacio(),
             bgcolor=LIENZO,
@@ -687,8 +759,9 @@ class PanelDiagrama:
                 self.badge,
                 ft.Container(expand=True),
                 self.txt_meta,
+                self.btn_reacomodar,
             ],
-            spacing=10,
+            spacing=8,
             vertical_alignment=ft.CrossAxisAlignment.CENTER,
         )
         self.card = ft.Container(
@@ -737,26 +810,135 @@ class PanelDiagrama:
 
         return ft.Row(
             [
-                item(C_NODO_INICIAL, ACENTO, "Estado inicial (flecha de entrada)"),
-                item(C_NODO_FINAL, VERDE, "Estado final (doble aro)", aro=True),
-                ft.Text("λ = transición vacía", size=11, color=TENUE),
+                item(C_NODO_INICIAL, ACENTO, "Estado inicial"),
+                item(C_NODO_FINAL, VERDE, "Estado final", aro=True),
+                item(mezclar(AMBAR, TARJETA, 0.34), AMBAR, "Estado / transición activa"),
+                ft.Text("λ = transición vacía • Arrastra los nodos", size=11, color=TENUE),
             ],
-            spacing=20,
+            spacing=18,
             wrap=True,
             run_spacing=6,
         )
 
+    def _actualizar_radios(self, prims):
+        self.radios = {
+            p[6]: p[3] + (5.0 if p[5] else 0.0)
+            for p in prims
+            if p[0] == "estado"
+        }
+
+    def _al_iniciar_arrastre(self, e):
+        if not self.posiciones:
+            return
+        mx = getattr(e, "local_x", 0.0)
+        my = getattr(e, "local_y", 0.0)
+        mejor = None
+        mejor_dist = math.inf
+        for estado, (cx, cy) in self.posiciones.items():
+            r = self.radios.get(str(estado), 30.0) + 6.0
+            d = math.hypot(mx - cx, my - cy)
+            if d <= r and d < mejor_dist:
+                mejor = estado
+                mejor_dist = d
+        if mejor is not None:
+            self._estado_arrastrado = mejor
+            cx, cy = self.posiciones[mejor]
+            self._desfase_arrastre = (mx - cx, my - cy)
+
+    def _al_arrastrar(self, e):
+        if self._estado_arrastrado is None or self.objeto is None or self.lienzo is None:
+            return
+        mx = getattr(e, "local_x", 0.0)
+        my = getattr(e, "local_y", 0.0)
+        estado = self._estado_arrastrado
+        r = self.radios.get(str(estado), 30.0)
+
+        margen_izq = r + (46.0 if estado == self.objeto.estado_inicial else 16.0)
+        margen_sup = r + 52.0
+        nx = max(margen_izq, mx - self._desfase_arrastre[0])
+        ny = max(margen_sup, my - self._desfase_arrastre[1])
+
+        self.posiciones[estado] = (nx, ny)
+        self._refrescar_lienzo()
+
+    def _al_soltar(self, _e):
+        self._estado_arrastrado = None
+
+    def _refrescar_lienzo(self):
+        if self.objeto is None or self.lienzo is None:
+            return
+        prims, etiquetas, ancho, alto, ox, oy = geometria_diagrama(
+            self.objeto,
+            self.posiciones,
+            estados_activos=self.estados_activos,
+            aristas_activas=self.aristas_activas,
+        )
+        self._actualizar_radios(prims)
+        self.lienzo.shapes = construir_shapes(
+            prims,
+            etiquetas,
+            ox,
+            oy,
+            color_resaltado=self.color_resaltado,
+            es_final_aceptado=self.es_final_aceptado,
+        )
+        self.lienzo.width = ancho
+        self.lienzo.height = alto
+        self.lienzo.update()
+
+    def resaltar(self, estados_activos=None, aristas_activas=None, color=AMBAR, es_final_aceptado=False):
+        """Actualiza el resaltado visual del diagrama sin perder las posiciones manuales."""
+        self.estados_activos = set(estados_activos) if estados_activos else set()
+        self.aristas_activas = set(aristas_activas) if aristas_activas else set()
+        self.color_resaltado = color
+        self.es_final_aceptado = es_final_aceptado
+        if self.lienzo is not None and self.objeto is not None:
+            self._refrescar_lienzo()
+
+    def _reacomodar(self, _e=None):
+        if self.objeto is None:
+            return
+        self.posiciones = {}
+        self.mostrar(self.objeto)
+
     def limpiar(self):
         self.objeto = None
+        self.posiciones = {}
+        self.radios = {}
+        self.lienzo = None
+        self._estado_arrastrado = None
+        self.estados_activos = set()
+        self.aristas_activas = set()
+        self.color_resaltado = AMBAR
+        self.es_final_aceptado = False
         self.badge.visible = False
+        self.btn_reacomodar.visible = False
         self.txt_meta.value = ""
         self.zona.content = self._vacio()
 
     def mostrar(self, auto):
+        conservar_pos = (
+            auto is not None
+            and auto is self.objeto
+            and bool(self.posiciones)
+            and set(auto.estados) == set(self.posiciones.keys())
+        )
+        pos_previas = dict(self.posiciones) if conservar_pos else {}
+        activos_prev = set(self.estados_activos) if conservar_pos else set()
+        aristas_prev = set(self.aristas_activas) if conservar_pos else set()
+        color_prev = self.color_resaltado if conservar_pos else AMBAR
+        final_prev = self.es_final_aceptado if conservar_pos else False
+
         self.limpiar()
         self.objeto = auto
         if auto is None or not auto.estados:
             return
+
+        self.posiciones = pos_previas
+        self.estados_activos = activos_prev
+        self.aristas_activas = aristas_prev
+        self.color_resaltado = color_prev
+        self.es_final_aceptado = final_prev
 
         tipo = clasificar_automata(auto)
         color = COLOR_TIPO.get(tipo, ACENTO)
@@ -764,6 +946,7 @@ class PanelDiagrama:
         self.txt_badge.color = color
         self.badge.bgcolor = mezclar(color, TARJETA, 0.16)
         self.badge.visible = True
+        self.btn_reacomodar.visible = True
         self.txt_meta.value = f"{len(auto.estados)} estados, {contar_transiciones(auto)} transiciones"
 
         if not CANVAS_DISPONIBLE:
@@ -772,16 +955,33 @@ class PanelDiagrama:
             )
             return
         try:
-            prims, etiquetas, ancho, alto, ox, oy = geometria_diagrama(auto)
-            shapes = construir_shapes(prims, etiquetas, ox, oy)
-            lienzo = cv.Canvas(shapes=shapes, width=ancho, height=alto)
+            prims, etiquetas, ancho, alto, ox, oy = geometria_diagrama(
+                auto,
+                self.posiciones,
+                estados_activos=self.estados_activos,
+                aristas_activas=self.aristas_activas,
+            )
+            self._actualizar_radios(prims)
+            shapes = construir_shapes(
+                prims,
+                etiquetas,
+                ox,
+                oy,
+                color_resaltado=self.color_resaltado,
+                es_final_aceptado=self.es_final_aceptado,
+            )
+            self.lienzo = cv.Canvas(shapes=shapes, width=ancho, height=alto)
+            detector = ft.GestureDetector(
+                content=self.lienzo,
+                on_pan_start=self._al_iniciar_arrastre,
+                on_pan_update=self._al_arrastrar,
+                on_pan_end=self._al_soltar,
+            )
             self.zona.content = ft.Row(
-                [lienzo], scroll=ft.ScrollMode.AUTO, alignment=ft.MainAxisAlignment.CENTER
+                [detector], scroll=ft.ScrollMode.AUTO, alignment=ft.MainAxisAlignment.CENTER
             )
         except Exception as err:
             self.zona.content = self._vacio(f"No se pudo dibujar el autómata: {err}")
-
-
 # =============================================================================
 # APLICACIÓN
 # =============================================================================
@@ -823,12 +1023,26 @@ def main(page: ft.Page):
     )
 
     # -------------------------------------------------------------------------
-    # COMPONENTES: Simulación estándar
+    # COMPONENTES: Simulación estándar (paso a paso gráfica e interactiva)
     # -------------------------------------------------------------------------
-    input_cadena_simular = campo("Cadena a simular (ej. 0101)", width=300)
-    txt_resultado_simulacion = ft.Text("", size=16, weight=ft.FontWeight.BOLD)
-    list_pasos_simulacion = ft.ListView(spacing=5, padding=10, auto_scroll=True, height=250)
+    pasos_sim_grafica = []
+    indice_paso_sim = 0
 
+    input_cadena_simular = campo("Cadena a simular (deja vacío para λ)", width=300)
+    txt_resultado_simulacion = ft.Text("", size=16, weight=ft.FontWeight.BOLD)
+    txt_info_paso_sim = ft.Text("", size=13, color=TENUE, font_family="Consolas")
+    row_progreso_cadena = ft.Row(wrap=True, spacing=4, run_spacing=6)
+    list_pasos_simulacion = ft.ListView(spacing=5, padding=10, auto_scroll=True, height=220)
+
+    btn_paso_anterior = boton_secundario(
+        "Anterior", ft.icons.SKIP_PREVIOUS, disabled=True
+    )
+    btn_paso_siguiente = boton_primario(
+        "Siguiente", ft.icons.SKIP_NEXT, disabled=True
+    )
+    btn_paso_reiniciar = boton_secundario(
+        "Reiniciar", ft.icons.REPLAY, disabled=True
+    )
     # -------------------------------------------------------------------------
     # COMPONENTES: 2.1 Cerradura λ y simulación directa
     # -------------------------------------------------------------------------
@@ -1212,7 +1426,15 @@ def main(page: ft.Page):
         """Borra resultados de la sesión anterior (se llama al cargar un autómata nuevo)."""
         nonlocal automata_sin_lambda_convertido, afd_convertido, afd_minimo_convertido
         nonlocal resultados_lote_actual, nombre_archivo_lote_actual
-
+        nonlocal pasos_sim_grafica, indice_paso_sim
+        pasos_sim_grafica = []
+        indice_paso_sim = 0
+        txt_info_paso_sim.value = ""
+        row_progreso_cadena.controls.clear()
+        btn_paso_anterior.disabled = True
+        btn_paso_siguiente.disabled = True
+        btn_paso_reiniciar.disabled = True
+        panel_sim.resaltar()
         # Si no se resetean, la minimización usaría el AFD del autómata anterior
         automata_sin_lambda_convertido = None
         afd_convertido = None
@@ -1444,21 +1666,153 @@ def main(page: ft.Page):
     # =========================================================================
     # SIMULACIÓN ESTÁNDAR
     # =========================================================================
-    def texto_de_paso(paso):
-        if not isinstance(paso, dict):
-            return str(paso)
-        if paso.get("error"):
-            return f"Paso {paso.get('paso', '?')}: :( {paso['error']}"
+    def _cerradura_lambda_con_aristas(auto, estados_base):
+        """Calcula CL(estados_base) y devuelve (conjunto_estados, set_de_aristas_lambda)."""
+        visitados = set(estados_base)
+        cola = list(estados_base)
+        aristas_lambda = set()
+        while cola:
+            u = cola.pop(0)
+            for v in _destinos_de(auto, u, "λ"):
+                aristas_lambda.add((u, v))
+                if v not in visitados:
+                    visitados.add(v)
+                    cola.append(v)
+        return visitados, aristas_lambda
 
-        numero = paso.get("paso", "?")
-        simbolo = paso.get("simbolo")
-        estados = formatear_conjunto(paso.get("estados_actuales", set()))
-        if simbolo is None:
-            return f"Paso {numero}: inicio → clausura-λ(q0) = {estados}"
-        return f"Paso {numero}: símbolo '{simbolo}' → estados activos = {estados}"
+    def _construir_traza_grafica(auto, cadena):
+        """Genera la lista de pasos desde t=0 hasta t=len(cadena) con estados y flechas usadas."""
+        finales = set(obtener_finales(auto))
+        activos_0, aristas_0 = _cerradura_lambda_con_aristas(auto, {auto.estado_inicial})
+        traza = [
+            {
+                "paso": 0,
+                "simbolo": None,
+                "leido": "",
+                "restante": cadena,
+                "estados_activos": activos_0,
+                "aristas_activas": aristas_0,
+                "aceptada": bool(activos_0 & finales),
+            }
+        ]
 
-    def ejecutar_simulacion(e):
+        actuales = activos_0
+        for idx, simbolo in enumerate(cadena, 1):
+            alcanzados = set()
+            aristas_usadas = set()
+            for u in actuales:
+                for v in _destinos_de(auto, u, simbolo):
+                    alcanzados.add(v)
+                    aristas_usadas.add((u, v))
+
+            cerradura, aristas_cl = _cerradura_lambda_con_aristas(auto, alcanzados)
+            aristas_usadas |= aristas_cl
+            actuales = cerradura
+
+            traza.append(
+                {
+                    "paso": idx,
+                    "simbolo": simbolo,
+                    "leido": cadena[:idx],
+                    "restante": cadena[idx:],
+                    "estados_activos": actuales,
+                    "aristas_activas": aristas_usadas,
+                    "aceptada": bool(actuales & finales),
+                }
+            )
+        return traza
+
+    def _renderizar_cinta_cadena(paso_obj, cadena_completa):
+        """Muestra visualmente la parte ya leída, el símbolo actual y lo que falta."""
+        fichas = [ft.Text("Cadena:", size=13, color=TENUE, weight=ft.FontWeight.BOLD)]
+        if cadena_completa == "":
+            fichas.append(ficha("λ (cadena vacía)", ACENTO))
+            row_progreso_cadena.controls = fichas
+            return
+
+        leido = paso_obj["leido"]
+        restante = paso_obj["restante"]
+        if not leido:
+            fichas.append(ficha("∅ (nada leído aún)", TENUE))
+        else:
+            # Símbolos ya procesados anteriormente
+            if len(leido) > 1:
+                fichas.append(ficha(f"Leído: {leido[:-1]}", VERDE))
+            # Último símbolo consumido en este paso
+            fichas.append(ficha(f"Actual: '{leido[-1]}'", AMBAR))
+
+        if restante:
+            fichas.append(ficha(f"Por leer: {restante}", TENUE))
+        else:
+            fichas.append(ficha("Fin de cadena", ACENTO))
+
+        row_progreso_cadena.controls = fichas
+
+    def actualizar_vista_paso_simulacion():
+        if not pasos_sim_grafica:
+            return
+        total_pasos = len(pasos_sim_grafica) - 1
+        paso = pasos_sim_grafica[indice_paso_sim]
+        cadena = paso["leido"] + paso["restante"]
+        activos = paso["estados_activos"]
+        aristas = paso["aristas_activas"]
+        es_ultimo = indice_paso_sim == total_pasos
+
+        btn_paso_anterior.disabled = indice_paso_sim <= 0
+        btn_paso_siguiente.disabled = indice_paso_sim >= total_pasos
+        btn_paso_reiniciar.disabled = False
+
+        _renderizar_cinta_cadena(paso, cadena)
+
+        activos_txt = formatear_conjunto(activos) if activos else "∅ (sin transición)"
+        txt_info_paso_sim.value = (
+            f"Paso {indice_paso_sim} de {total_pasos}  |  "
+            f"Leído: '{paso['leido'] or 'λ'}'  |  "
+            f"Estados activos: {activos_txt}"
+        )
+
+        if es_ultimo:
+            if paso["aceptada"]:
+                txt_resultado_simulacion.value = f"¡CADENA ACEPTADA! ('{cadena or 'λ'}')"
+                txt_resultado_simulacion.color = VERDE
+            else:
+                txt_resultado_simulacion.value = f"CADENA RECHAZADA ('{cadena or 'λ'}')"
+                txt_resultado_simulacion.color = ROJO
+        else:
+            txt_resultado_simulacion.value = (
+                f"Simulación en curso… ({indice_paso_sim}/{total_pasos} símbolos leídos)"
+            )
+            txt_resultado_simulacion.color = AMBAR
+
+        # Resaltar en el historial qué paso está seleccionado actualmente
         list_pasos_simulacion.controls.clear()
+        for idx, p in enumerate(pasos_sim_grafica):
+            est_str = formatear_conjunto(p["estados_activos"]) if p["estados_activos"] else "∅"
+            if p["simbolo"] is None:
+                desc = f"Paso 0: inicio → CL(q0) = {est_str}"
+            else:
+                desc = f"Paso {p['paso']}: '{p['simbolo']}' (leído '{p['leido']}') → {est_str}"
+            es_actual = idx == indice_paso_sim
+            list_pasos_simulacion.controls.append(
+                ft.Text(
+                    ("▶ " if es_actual else "  ") + desc,
+                    size=13,
+                    font_family="Consolas",
+                    weight=ft.FontWeight.BOLD if es_actual else ft.FontWeight.NORMAL,
+                    color=AMBAR if es_actual else TENUE,
+                )
+            )
+
+        panel_sim.resaltar(
+            estados_activos=activos,
+            aristas_activas=aristas,
+            color=AMBAR,
+            es_final_aceptado=es_ultimo and paso["aceptada"],
+        )
+        page.update()
+
+    def ejecutar_simulacion(e=None):
+        nonlocal pasos_sim_grafica, indice_paso_sim
         cadena = (input_cadena_simular.value or "").strip()
 
         if not automata_actual.estados or not automata_actual.estado_inicial:
@@ -1466,26 +1820,37 @@ def main(page: ft.Page):
             return
 
         try:
-            es_valida, traza = automata_actual.simular_paso_a_paso(cadena)
+            pasos_sim_grafica = _construir_traza_grafica(automata_actual, cadena)
+            indice_paso_sim = 0
+            if panel_sim.objeto is not automata_actual:
+                panel_sim.mostrar(automata_actual)
+            actualizar_vista_paso_simulacion()
         except Exception as err:
             txt_resultado_simulacion.value = f":( Error durante la simulación: {err}"
             txt_resultado_simulacion.color = ROJO
             page.update()
-            return
 
-        for paso in traza:
-            list_pasos_simulacion.controls.append(
-                ft.Text(texto_de_paso(paso), size=13, font_family="Consolas")
-            )
+    def paso_anterior_click(e):
+        nonlocal indice_paso_sim
+        if indice_paso_sim > 0:
+            indice_paso_sim -= 1
+            actualizar_vista_paso_simulacion()
 
-        if es_valida:
-            txt_resultado_simulacion.value = f"¡CADENA ACEPTADA! ('{cadena}')"
-            txt_resultado_simulacion.color = VERDE
-        else:
-            txt_resultado_simulacion.value = f"CADENA RECHAZADA ('{cadena}')"
-            txt_resultado_simulacion.color = ROJO
-        page.update()
+    def paso_siguiente_click(e):
+        nonlocal indice_paso_sim
+        if indice_paso_sim < len(pasos_sim_grafica) - 1:
+            indice_paso_sim += 1
+            actualizar_vista_paso_simulacion()
 
+    def paso_reiniciar_click(e):
+        nonlocal indice_paso_sim
+        if pasos_sim_grafica:
+            indice_paso_sim = 0
+            actualizar_vista_paso_simulacion()
+
+    btn_paso_anterior.on_click = paso_anterior_click
+    btn_paso_siguiente.on_click = paso_siguiente_click
+    btn_paso_reiniciar.on_click = paso_reiniciar_click
     # =========================================================================
     # 2.1 CERRADURA λ Y SIMULACIÓN DIRECTA
     # =========================================================================
@@ -2010,17 +2375,22 @@ def main(page: ft.Page):
             [
                 encabezado_vista(
                     "Simulación paso a paso",
-                    "Escribe una cadena y observa cómo cambian los estados activos símbolo a símbolo.",
+                    "Ingresa una cadena y avanza o retrocede símbolo por símbolo viendo estados y transiciones activas.",
                 ),
                 tarjeta(
                     [
                         fila_botones(
                             input_cadena_simular,
-                            boton_primario("Simular", ft.icons.PLAY_ARROW, on_click=ejecutar_simulacion),
+                            boton_primario("Iniciar", ft.icons.PLAY_ARROW, on_click=ejecutar_simulacion),
+                            btn_paso_anterior,
+                            btn_paso_siguiente,
+                            btn_paso_reiniciar,
                         ),
+                        row_progreso_cadena,
+                        txt_info_paso_sim,
                         txt_resultado_simulacion,
                     ],
-                    "Cadena de entrada",
+                    "Control de simulación",
                     icono=ft.icons.PLAY_ARROW,
                 ),
                 panel_sim.card,
