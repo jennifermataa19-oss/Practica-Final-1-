@@ -26,6 +26,9 @@ from thompson import ConstructorThompson
 from eliminacion_estados import EliminadorEstados
 from operaciones_avanzadas import OperacionesAvanzadas
 
+# --- Módulo de Autómatas de Pila ---------------------------------------------
+from automata_pila import AutomataPila, SimuladorPDA, EJEMPLOS_PDA
+
 
 # =============================================================================
 # PALETA
@@ -69,6 +72,7 @@ COLOR_TIPO = {
     "AFD (parcial)": ACENTO,
     "AFN": AMBAR,
     "AFN-λ": MORADO,
+    "AP": MORADO,
 }
 
 
@@ -83,6 +87,12 @@ def es_lambda(simbolo):
 
 
 def etiqueta_simbolo(simbolo):
+    if isinstance(simbolo, tuple) and len(simbolo) == 3:
+        ent, pop_s, push_s = simbolo
+        e_txt = "λ" if es_lambda(ent) else str(ent)
+        p_txt = "λ" if es_lambda(pop_s) else str(pop_s)
+        a_txt = "λ" if es_lambda(push_s) else str(push_s)
+        return f"{e_txt}, {p_txt} / {a_txt}"
     return "λ" if es_lambda(simbolo) else str(simbolo)
 
 
@@ -116,9 +126,11 @@ def obtener_finales(automata):
 
 
 def clasificar_automata(auto):
-    """Devuelve 'AFD', 'AFD (parcial)', 'AFN' o 'AFN-λ' (solo para mostrar una etiqueta)."""
+    """Devuelve 'AP', 'AFD', 'AFD (parcial)', 'AFN' o 'AFN-λ' (solo para mostrar una etiqueta)."""
     if auto is None or not auto.estados:
         return None
+    if getattr(auto, "es_pila", False):
+        return "AP"
     tiene_lambda = False
     no_determinista = False
     for (_, simbolo), destinos in auto.transiciones.items():
@@ -209,7 +221,6 @@ def llenar_tabla_transiciones(
 
     tabla.rows = filas
 
-    
 
 # =============================================================================
 # COMPONENTES VISUALES REUTILIZABLES
@@ -350,7 +361,6 @@ def bloque_fichas(titulo_txt, elementos, color, total=None, col=None):
     """Tarjeta con una lista de cadenas mostradas como fichas."""
     elementos = [str(x) if str(x) != "" else "λ" for x in elementos]
     if len(elementos) > 250:
-        # Demasiadas fichas harían lenta la pantalla: se muestra como texto corrido.
         cuerpo = caja_codigo(
             ft.Text(", ".join(elementos), size=12, selectable=True, font_family="Consolas")
         )
@@ -485,7 +495,8 @@ def geometria_diagrama(auto, posiciones=None, estados_activos=None, aristas_acti
     # Transiciones (todas con segmentos rectos)
     orden = sorted(aristas.items(), key=lambda kv: (clave_estado(kv[0][0]), clave_estado(kv[0][1])))
     for (o, d), simbolos in orden:
-        texto = ",".join(sorted(simbolos, key=lambda s: (s == "λ", s)))
+        sep_etiq = " | " if any("," in s for s in simbolos) else ","
+        texto = sep_etiq.join(sorted(simbolos, key=lambda s: (s == "λ", s)))
         ro, rd = radio_ext(o), radio_ext(d)
         es_activa = (o, d) in aristas_set
 
@@ -647,7 +658,6 @@ def construir_shapes(prims, etiquetas, ox, oy, color_resaltado=AMBAR, es_final_a
                 relleno = mezclar(c_dest, TARJETA, 0.34)
                 borde = c_dest
                 grosor = 3.6
-                # Halo exterior para distinguir claramente estados activos
                 r_halo = r + (9 if es_fin else 4)
                 capa_nodos.append(
                     cv.Circle(
@@ -916,9 +926,10 @@ class PanelDiagrama:
         self.txt_meta.value = ""
         self.zona.content = self._vacio()
 
-    def mostrar(self, auto):
+    def mostrar(self, auto, forzar_layout=False):
         conservar_pos = (
-            auto is not None
+            not forzar_layout
+            and auto is not None
             and auto is self.objeto
             and bool(self.posiciones)
             and set(auto.estados) == set(self.posiciones.keys())
@@ -982,11 +993,13 @@ class PanelDiagrama:
             )
         except Exception as err:
             self.zona.content = self._vacio(f"No se pudo dibujar el autómata: {err}")
+
+
 # =============================================================================
 # APLICACIÓN
 # =============================================================================
 def main(page: ft.Page):
-    page.title = "Simulador de Autómatas Finitos y Expresiones Regulares - P3 & P4"
+    page.title = "Simulador de Autómatas Finitos, Expresiones Regulares y Autómatas de Pila"
     page.theme_mode = ft.ThemeMode.DARK
     page.theme = ft.Theme(color_scheme_seed=ACENTO)
     page.dark_theme = ft.Theme(color_scheme_seed=ACENTO)
@@ -1010,6 +1023,12 @@ def main(page: ft.Page):
     nombre_archivo_lote_actual = ""
     resultado_op1_actual = {}
     vista_actual = "editor"
+
+    # Estado de Autómata de Pila (Ejercicio 2)
+    pda_actual: AutomataPila = EJEMPLOS_PDA["anbn_final"][1]()
+    resultado_sim_pda = None
+    indice_recorrido_pda = 0
+    indice_paso_pda = 0
 
     # -------------------------------------------------------------------------
     # COMPONENTES: Definición y archivos
@@ -1043,6 +1062,7 @@ def main(page: ft.Page):
     btn_paso_reiniciar = boton_secundario(
         "Reiniciar", ft.icons.REPLAY, disabled=True
     )
+
     # -------------------------------------------------------------------------
     # COMPONENTES: 2.1 Cerradura λ y simulación directa
     # -------------------------------------------------------------------------
@@ -1093,6 +1113,7 @@ def main(page: ft.Page):
     data_table_afn_sin_lambda = estilo_tabla(
         ft.DataTable(columns=[ft.DataColumn(ft.Text("Estado"))], rows=[])
     )
+
     def descargar_afn_sin_lambda_click(e):
         nonlocal automata_sin_lambda_convertido
 
@@ -1103,7 +1124,6 @@ def main(page: ft.Page):
             return
 
         try:
-            # Generar nombre limpio incremental (afn_sin_lambda_1.jff, afn_sin_lambda_2.jff...)
             contador = 1
             nombre_archivo = f"afn_sin_lambda_{contador}.jff"
             ruta_jff = os.path.join(UPLOAD_DIR, nombre_archivo)
@@ -1129,6 +1149,7 @@ def main(page: ft.Page):
         disabled=True,
         on_click=descargar_afn_sin_lambda_click,
     )
+
     # -------------------------------------------------------------------------
     # COMPONENTES: 2.3 AFN → AFD
     # -------------------------------------------------------------------------
@@ -1148,7 +1169,6 @@ def main(page: ft.Page):
             return
 
         try:
-            # Buscar el siguiente número disponible en uploads
             contador = 1
             nombre_archivo = f"afd_subconjuntos_{contador}.jff"
             ruta_jff = os.path.join(UPLOAD_DIR, nombre_archivo)
@@ -1172,7 +1192,7 @@ def main(page: ft.Page):
         "Descargar AFD (.jff)",
         icon=ft.icons.DOWNLOAD,
         disabled=True,
-        on_click=descargar_afd_subconjuntos_click
+        on_click=descargar_afd_subconjuntos_click,
     )
 
     # -------------------------------------------------------------------------
@@ -1183,6 +1203,7 @@ def main(page: ft.Page):
     data_table_afd_minimo = estilo_tabla(
         ft.DataTable(columns=[ft.DataColumn(ft.Text("Clase"))], rows=[])
     )
+
     def descargar_afd_minimo_click(e):
         nonlocal afd_minimo_convertido
 
@@ -1193,7 +1214,6 @@ def main(page: ft.Page):
             return
 
         try:
-            # Contador incremental para el AFD minimizado
             contador = 1
             nombre_archivo = f"afd_minimo_{contador}.jff"
             ruta_jff = os.path.join(UPLOAD_DIR, nombre_archivo)
@@ -1212,12 +1232,14 @@ def main(page: ft.Page):
             txt_info_minimizacion.color = ROJO
 
         page.update()
+
     btn_descargar_afd_minimo = ft.OutlinedButton(
         "Descargar AFD Minimizado (.jff)",
         icon=ft.icons.DOWNLOAD,
         disabled=True,
-        on_click=descargar_afd_minimo_click
-        )
+        on_click=descargar_afd_minimo_click,
+    )
+
     # -------------------------------------------------------------------------
     # COMPONENTES: 2.5 Validación en lote
     # -------------------------------------------------------------------------
@@ -1240,39 +1262,6 @@ def main(page: ft.Page):
     # -------------------------------------------------------------------------
     # COMPONENTES: P4 ER → AFN-λ (Thompson)
     # -------------------------------------------------------------------------
-        # Declarar la función que ejecuta la descarga cuando el usuario elige la ruta
-    def guardar_thompson_jff(e: ft.FilePickerResultEvent):
-        try:
-            if not afn_thompson_generado:
-                return
-
-            nombre_archivo = "thompson_afn.jff"
-            
-            # Si e.path tiene valor (Modo Escritorio / Local):
-            if e.path:
-                ruta = e.path if e.path.endswith((".jff", ".xml")) else e.path + ".jff"
-                AutomataExporter.a_jff(afn_thompson_generado, ruta)
-                txt_status_regex.value = f":) Guardado en: {ruta}"
-            else:
-                # Si estamos en Modo Web (Navegador localhost):
-                # Guardamos primero el archivo tempo    ral en el servidor
-                UPLOAD_DIR = os.path.join(os.path.dirname(__file__), "uploads")
-                os.makedirs(UPLOAD_DIR, exist_ok=True)
-                ruta_temp = os.path.join(UPLOAD_DIR, nombre_archivo)
-                
-                AutomataExporter.a_jff(afn_thompson_generado, ruta_temp)
-                
-                # Lanzar la descarga directa en el navegador
-                url_descarga = page.get_upload_url(nombre_archivo, 600)
-                page.launch_url(url_descarga, web_window_name="_self")
-                txt_status_regex.value = ":) Archivo descargado en tu navegador."
-
-            txt_status_regex.color = ft.colors.GREEN
-        except Exception as err:
-            txt_status_regex.value = f":( Error al exportar: {err}"
-            txt_status_regex.color = ft.colors.RED
-
-    page.update()
     def descargar_afn_thompson_click(e):
         nonlocal afn_thompson_generado
 
@@ -1283,7 +1272,6 @@ def main(page: ft.Page):
             return
 
         try:
-            # Buscar el siguiente número disponible en la carpeta uploads
             contador = 1
             nombre_archivo = f"thompson_afn_{contador}.jff"
             ruta_jff = os.path.join(UPLOAD_DIR, nombre_archivo)
@@ -1293,7 +1281,6 @@ def main(page: ft.Page):
                 nombre_archivo = f"thompson_afn_{contador}.jff"
                 ruta_jff = os.path.join(UPLOAD_DIR, nombre_archivo)
 
-            # Exportar archivo único
             AutomataExporter.a_jff(afn_thompson_generado, ruta_jff)
 
             txt_status_regex.value = f":) Archivo guardado en: {ruta_jff}"
@@ -1303,6 +1290,7 @@ def main(page: ft.Page):
             txt_status_regex.color = ROJO
 
         page.update()
+
     input_regex = campo(
         "Expresión regular (ej. (a|b)*abb)",
         width=400,
@@ -1315,16 +1303,17 @@ def main(page: ft.Page):
     data_table_thompson = estilo_tabla(
         ft.DataTable(columns=[ft.DataColumn(ft.Text("Estado"))], rows=[])
     )
-    
+
     btn_cargar_en_p3 = boton_secundario(
         "Cargar AFN-λ en el simulador", ft.icons.PLAY_FOR_WORK, disabled=True
     )
     btn_descargar_jff = ft.OutlinedButton(
-    "Descargar AFN-λ (.jff)",
-    icon=ft.icons.DOWNLOAD,
-    disabled=True,  # 👈 Cámbialo a False para ver el botón encendido de una vez
-    on_click=descargar_afn_thompson_click
+        "Descargar AFN-λ (.jff)",
+        icon=ft.icons.DOWNLOAD,
+        disabled=True,
+        on_click=descargar_afn_thompson_click,
     )
+
     # -------------------------------------------------------------------------
     # COMPONENTES: P4 Autómata → ER
     # -------------------------------------------------------------------------
@@ -1361,6 +1350,10 @@ def main(page: ft.Page):
     panel_thompson = PanelDiagrama("AFN-λ generado")
     panel_er = PanelDiagrama("Diagrama del autómata")
 
+    # Paneles reutilizados para Autómata de Pila
+    panel_pda_def = PanelDiagrama("Diagrama del Autómata de Pila")
+    panel_pda_sim = PanelDiagrama("Diagrama del Autómata de Pila (Simulación)")
+
     # Paneles que siempre muestran el autómata cargado (se redibujan al entrar a la vista)
     paneles_por_vista = {
         "editor": [panel_def],
@@ -1369,12 +1362,15 @@ def main(page: ft.Page):
         "lambda": [panel_22_orig],
         "afd": [panel_23_orig],
         "a_regex": [panel_er],
+        "pila_def": [panel_pda_def],
+        "pila_sim": [panel_pda_sim],
     }
 
     def sincronizar_paneles():
         for panel in paneles_por_vista.get(vista_actual, []):
-            if panel.objeto is not automata_actual:
-                panel.mostrar(automata_actual)
+            objetivo = pda_actual if vista_actual in ("pila_def", "pila_sim") else automata_actual
+            if panel.objeto is not objetivo:
+                panel.mostrar(objetivo)
 
     # =========================================================================
     # ACTUALIZACIÓN DE VISTAS
@@ -1435,7 +1431,6 @@ def main(page: ft.Page):
         btn_paso_siguiente.disabled = True
         btn_paso_reiniciar.disabled = True
         panel_sim.resaltar()
-        # Si no se resetean, la minimización usaría el AFD del autómata anterior
         automata_sin_lambda_convertido = None
         afd_convertido = None
         afd_minimo_convertido = None
@@ -1539,7 +1534,6 @@ def main(page: ft.Page):
         txt_status_carga.color = VERDE
 
     def al_cargar_completado(e: ft.FilePickerUploadEvent):
-        """Flet llama a este evento varias veces (progreso); solo actuamos al 100 %."""
         nonlocal automata_actual
 
         if e.error:
@@ -1590,36 +1584,30 @@ def main(page: ft.Page):
 
     def al_guardar_archivo(e: ft.FilePickerResultEvent):
         try:
-            # Toma el autómata de la ER (o el cargado actualmente)
             automata_a_exportar = getattr(page, "automata_resultado", None) or automata_actual
-            
+
             if not automata_a_exportar:
                 txt_status_carga.value = ":( Genera un autómata desde una ER primero para poder guardarlo."
                 txt_status_carga.color = ROJO
                 page.update()
                 return
 
-            nombre_sugerido = "automata_regex.jff"
-            
             if e.path:
                 ruta_destino = e.path
-                # Si el usuario eligió .jff o .xml, usamos la función de JFLAP
                 if ruta_destino.endswith((".jff", ".xml")):
                     AutomataExporter.a_jff(automata_a_exportar, ruta_destino)
                 else:
                     if not ruta_destino.endswith(".json"):
                         ruta_destino += ".json"
                     AutomataExporter.a_json(automata_a_exportar, ruta_destino)
-                
+
                 txt_status_carga.value = f":) Autómata guardado en: {ruta_destino}"
                 txt_status_carga.color = VERDE
-                
+
         except Exception as err:
             txt_status_carga.value = f":( Error al guardar archivo: {err}"
             txt_status_carga.color = ROJO
 
-    page.update()
-    
     def generar_informe_lote(e):
         if not resultados_lote_actual:
             txt_status_lote.value = " No hay resultados de lote para exportar."
@@ -1664,10 +1652,9 @@ def main(page: ft.Page):
         )
 
     # =========================================================================
-    # SIMULACIÓN ESTÁNDAR
+    # SIMULACIÓN ESTÁNDAR (AFD / AFN / AFN-λ)
     # =========================================================================
     def _cerradura_lambda_con_aristas(auto, estados_base):
-        """Calcula CL(estados_base) y devuelve (conjunto_estados, set_de_aristas_lambda)."""
         visitados = set(estados_base)
         cola = list(estados_base)
         aristas_lambda = set()
@@ -1681,7 +1668,6 @@ def main(page: ft.Page):
         return visitados, aristas_lambda
 
     def _construir_traza_grafica(auto, cadena):
-        """Genera la lista de pasos desde t=0 hasta t=len(cadena) con estados y flechas usadas."""
         finales = set(obtener_finales(auto))
         activos_0, aristas_0 = _cerradura_lambda_con_aristas(auto, {auto.estado_inicial})
         traza = [
@@ -1723,7 +1709,6 @@ def main(page: ft.Page):
         return traza
 
     def _renderizar_cinta_cadena(paso_obj, cadena_completa):
-        """Muestra visualmente la parte ya leída, el símbolo actual y lo que falta."""
         fichas = [ft.Text("Cadena:", size=13, color=TENUE, weight=ft.FontWeight.BOLD)]
         if cadena_completa == "":
             fichas.append(ficha("λ (cadena vacía)", ACENTO))
@@ -1735,10 +1720,8 @@ def main(page: ft.Page):
         if not leido:
             fichas.append(ficha("∅ (nada leído aún)", TENUE))
         else:
-            # Símbolos ya procesados anteriormente
             if len(leido) > 1:
                 fichas.append(ficha(f"Leído: {leido[:-1]}", VERDE))
-            # Último símbolo consumido en este paso
             fichas.append(ficha(f"Actual: '{leido[-1]}'", AMBAR))
 
         if restante:
@@ -1784,7 +1767,6 @@ def main(page: ft.Page):
             )
             txt_resultado_simulacion.color = AMBAR
 
-        # Resaltar en el historial qué paso está seleccionado actualmente
         list_pasos_simulacion.controls.clear()
         for idx, p in enumerate(pasos_sim_grafica):
             est_str = formatear_conjunto(p["estados_activos"]) if p["estados_activos"] else "∅"
@@ -1851,6 +1833,7 @@ def main(page: ft.Page):
     btn_paso_anterior.on_click = paso_anterior_click
     btn_paso_siguiente.on_click = paso_siguiente_click
     btn_paso_reiniciar.on_click = paso_reiniciar_click
+
     # =========================================================================
     # 2.1 CERRADURA λ Y SIMULACIÓN DIRECTA
     # =========================================================================
@@ -2113,7 +2096,6 @@ def main(page: ft.Page):
 
             lineas = ["=== CONSTRUCCIÓN DE THOMPSON PASO A PASO ==="]
             for i, paso in enumerate(historial, 1):
-                
                 lineas.append(f"Paso {i}: {paso['operacion']}")
                 lineas.append(f"  • sub-inicial: {paso['estado_inicial']} | sub-final: {paso['estado_final']}")
             txt_pasos_thompson.value = "\n".join(lineas)
@@ -2164,7 +2146,6 @@ def main(page: ft.Page):
             return
 
         try:
-            # Llamada al nuevo EliminadorEstados (que purifica automáticamente por debajo)
             resultado = EliminadorEstados.convertir_a_er(automata_actual)
             regex_final = resultado["expresion_regular"]
             historial = resultado["pasos"]
@@ -2186,6 +2167,7 @@ def main(page: ft.Page):
             txt_status_ej3.color = ROJO
 
         page.update()
+
     # =========================================================================
     # OPERACIONES AVANZADAS
     # =========================================================================
@@ -2282,6 +2264,508 @@ def main(page: ft.Page):
         except Exception as err:
             col_resultado_cerradura.controls = [ft.Text(f":( Error inesperado: {err}", color=ROJO)]
         page.update()
+
+    # =========================================================================
+    # EJERCICIO 2 · AUTÓMATAS DE PILA (2.1 Definición y 2.2 Simulación gráfica)
+    # =========================================================================
+    txt_status_pda_def = ft.Text("", size=13, weight=ft.FontWeight.BOLD)
+    txt_definicion_formal_pda = ft.Text("", size=13, selectable=True, font_family="Consolas")
+
+    dropdown_ejemplo_pda = ft.Dropdown(
+        label="Cargar ejemplo precargado",
+        width=310,
+        value="anbn_final",
+        options=[ft.dropdown.Option(key=k, text=v[0]) for k, v in EJEMPLOS_PDA.items()],
+        border_radius=10,
+        border_color=BORDE,
+        focused_border_color=ACENTO,
+        filled=True,
+        bgcolor=TARJETA_2,
+        text_size=13,
+    )
+
+    input_pda_simbolo_pila = campo("Símbolo inicial de pila (Z₀)", width=210, value="Z")
+    dropdown_pda_criterio = ft.Dropdown(
+        label="Criterio de aceptación",
+        width=260,
+        value="estado_final",
+        options=[
+            ft.dropdown.Option("estado_final", "Por estado final (F)"),
+            ft.dropdown.Option("pila_vacia", "Por pila vacía"),
+            ft.dropdown.Option("ambos", "Estado final y pila vacía"),
+        ],
+        border_radius=10,
+        border_color=BORDE,
+        focused_border_color=ACENTO,
+        filled=True,
+        bgcolor=TARJETA_2,
+        text_size=13,
+    )
+
+    input_pda_estado = campo("Nombre del estado (ej. q3)", width=200)
+    chk_pda_inicial = ft.Checkbox(label="Estado inicial", value=False)
+    chk_pda_final = ft.Checkbox(label="Estado final", value=False)
+    row_chips_estados_pda = ft.Row(wrap=True, spacing=8, run_spacing=8)
+
+    input_pda_t_origen = campo("Origen (ej. q0)", width=130)
+    input_pda_t_entrada = campo("Lectura (vacío=λ)", width=150)
+    input_pda_t_desapila = campo("Desapila (vacío=λ)", width=155)
+    input_pda_t_destino = campo("Destino (ej. q1)", width=130)
+    input_pda_t_apila = campo("Apila (vacío=λ)", width=155)
+
+    tabla_transiciones_pda = estilo_tabla(
+        ft.DataTable(
+            columns=[
+                ft.DataColumn(ft.Text("Origen")),
+                ft.DataColumn(ft.Text("Lectura")),
+                ft.DataColumn(ft.Text("Desapila")),
+                ft.DataColumn(ft.Text("Destino")),
+                ft.DataColumn(ft.Text("Apila")),
+                ft.DataColumn(ft.Text("Etiqueta")),
+                ft.DataColumn(ft.Text("Acción")),
+            ],
+            rows=[],
+        )
+    )
+
+    def _limpiar_sim_pda():
+        nonlocal resultado_sim_pda, indice_recorrido_pda, indice_paso_pda
+        resultado_sim_pda = None
+        indice_recorrido_pda = 0
+        indice_paso_pda = 0
+        txt_resultado_sim_pda.value = ""
+        txt_info_paso_pda.value = ""
+        dropdown_recorrido_pda.options = []
+        dropdown_recorrido_pda.value = None
+        dropdown_recorrido_pda.visible = False
+        btn_pda_anterior.disabled = True
+        btn_pda_siguiente.disabled = True
+        btn_pda_reiniciar.disabled = True
+        row_estado_pda_inspect.controls.clear()
+        col_visual_pila.controls.clear()
+        tabla_configs_pda.rows = []
+        panel_pda_sim.resaltar()
+
+    def actualizar_vista_pda_definicion(forzar_layout=False):
+        input_pda_simbolo_pila.value = pda_actual.simbolo_inicial_pila
+        dropdown_pda_criterio.value = pda_actual.criterio_aceptacion
+
+        criterio_legible = {
+            "estado_final": "Estado final (F)",
+            "pila_vacia": "Pila vacía",
+            "ambos": "Estado final y pila vacía",
+        }.get(pda_actual.criterio_aceptacion, pda_actual.criterio_aceptacion)
+
+        txt_definicion_formal_pda.value = (
+            "Definición Formal del Autómata de Pila M = (Q, Σ, Γ, δ, q₀, Z₀, F):\n"
+            f"• Q  = {formatear_conjunto(pda_actual.estados) if pda_actual.estados else '∅'}\n"
+            f"• Σ  = {formatear_conjunto(pda_actual.alfabeto_entrada) if pda_actual.alfabeto_entrada else '∅'}\n"
+            f"• Γ  = {formatear_conjunto(pda_actual.alfabeto_pila) if pda_actual.alfabeto_pila else '∅'}\n"
+            f"• q₀ = {pda_actual.estado_inicial or '∅'}\n"
+            f"• Z₀ = {pda_actual.simbolo_inicial_pila or 'λ'}\n"
+            f"• F  = {formatear_conjunto(pda_actual.estados_aceptacion) if pda_actual.estados_aceptacion else '∅'}\n"
+            f"• Criterio de aceptación = {criterio_legible}"
+        )
+
+        # Chips interactivos de estados
+        chips = []
+        for est in sorted(pda_actual.estados, key=clave_estado):
+            es_ini = est == pda_actual.estado_inicial
+            es_fin = est in pda_actual.estados_aceptacion
+            etiqueta = f"{'→ ' if es_ini else ''}{'* ' if es_fin else ''}{est}"
+            color = VERDE if es_fin else (ACENTO if es_ini else TEXTO)
+            chips.append(
+                ft.Container(
+                    content=ft.Row(
+                        [
+                            ft.Text(etiqueta, size=13, color=color, font_family="Consolas"),
+                            ft.IconButton(
+                                icon=ft.icons.CLOSE,
+                                icon_size=14,
+                                icon_color=ROJO,
+                                tooltip=f"Eliminar estado {est}",
+                                on_click=lambda _, s=est: eliminar_estado_pda_click(s),
+                            ),
+                        ],
+                        spacing=2,
+                        tight=True,
+                    ),
+                    padding=ft.padding.only(left=10, right=2, top=2, bottom=2),
+                    border_radius=8,
+                    bgcolor=mezclar(color, TARJETA, 0.14),
+                    border=ft.border.all(1, mezclar(color, TARJETA, 0.35)),
+                )
+            )
+        row_chips_estados_pda.controls = chips
+
+        # Tabla de transiciones δ
+        filas = []
+        for idx, t in enumerate(pda_actual.lista_transiciones):
+            filas.append(
+                ft.DataRow(
+                    cells=[
+                        ft.DataCell(ft.Text(t.origen, weight=ft.FontWeight.BOLD)),
+                        ft.DataCell(ft.Text(t.entrada or "λ", color=MORADO if not t.entrada else TEXTO)),
+                        ft.DataCell(ft.Text(t.desapila or "λ")),
+                        ft.DataCell(ft.Text(t.destino, weight=ft.FontWeight.BOLD)),
+                        ft.DataCell(ft.Text(t.apila or "λ")),
+                        ft.DataCell(ft.Text(t.etiqueta(), font_family="Consolas", color=ACENTO)),
+                        ft.DataCell(
+                            ft.IconButton(
+                                icon=ft.icons.DELETE_OUTLINE,
+                                icon_size=18,
+                                icon_color=ROJO,
+                                tooltip="Eliminar transición",
+                                on_click=lambda _, i=idx: eliminar_transicion_pda_click(i),
+                            )
+                        ),
+                    ]
+                )
+            )
+        tabla_transiciones_pda.rows = filas
+
+        panel_pda_def.mostrar(pda_actual, forzar_layout=forzar_layout)
+        panel_pda_sim.mostrar(pda_actual, forzar_layout=forzar_layout)
+
+    def cargar_ejemplo_pda_click(_=None):
+        nonlocal pda_actual
+        clave = dropdown_ejemplo_pda.value or "anbn_final"
+        nombre, factory = EJEMPLOS_PDA[clave]
+        pda_actual = factory()
+        _limpiar_sim_pda()
+        actualizar_vista_pda_definicion(forzar_layout=True)
+        txt_status_pda_def.value = f":) Ejemplo cargado: {nombre}"
+        txt_status_pda_def.color = VERDE
+        page.update()
+
+    def limpiar_pda_click(_=None):
+        nonlocal pda_actual
+        pda_actual = AutomataPila(
+            simbolo_inicial_pila=(input_pda_simbolo_pila.value or "Z").strip() or "Z",
+            criterio_aceptacion=dropdown_pda_criterio.value or "estado_final",
+        )
+        _limpiar_sim_pda()
+        actualizar_vista_pda_definicion(forzar_layout=True)
+        txt_status_pda_def.value = "Lienzo de AP limpio. Agrega estados y transiciones."
+        txt_status_pda_def.color = ACENTO
+        page.update()
+
+    def aplicar_config_general_pda(_=None):
+        simb = (input_pda_simbolo_pila.value or "").strip()
+        pda_actual.simbolo_inicial_pila = simb if simb not in SIMBOLOS_LAMBDA else ""
+        pda_actual.criterio_aceptacion = dropdown_pda_criterio.value or "estado_final"
+        pda_actual.recalcular_alfabetos()
+        _limpiar_sim_pda()
+        actualizar_vista_pda_definicion()
+        txt_status_pda_def.value = ":) Parámetros generales del AP actualizados."
+        txt_status_pda_def.color = VERDE
+        page.update()
+
+    def agregar_estado_pda_click(_=None):
+        nombre = (input_pda_estado.value or "").strip()
+        if not nombre:
+            txt_status_pda_def.value = " Escribe un nombre para el estado."
+            txt_status_pda_def.color = AMBAR
+            page.update()
+            return
+        try:
+            es_fin = bool(chk_pda_final.value)
+            if not es_fin:
+                pda_actual.estados_aceptacion.discard(nombre)
+            pda_actual.agregar_estado(
+                nombre, es_inicial=bool(chk_pda_inicial.value), es_final=es_fin
+            )
+            input_pda_estado.value = ""
+            _limpiar_sim_pda()
+            actualizar_vista_pda_definicion()
+            txt_status_pda_def.value = f":) Estado '{nombre}' actualizado."
+            txt_status_pda_def.color = VERDE
+        except Exception as err:
+            txt_status_pda_def.value = f":( {err}"
+            txt_status_pda_def.color = ROJO
+        page.update()
+
+    def eliminar_estado_pda_click(nombre_estado):
+        pda_actual.eliminar_estado(nombre_estado)
+        _limpiar_sim_pda()
+        actualizar_vista_pda_definicion()
+        txt_status_pda_def.value = f"Estado '{nombre_estado}' eliminado."
+        txt_status_pda_def.color = TENUE
+        page.update()
+
+    def agregar_transicion_pda_click(_=None):
+        try:
+            t = pda_actual.agregar_transicion(
+                origen=input_pda_t_origen.value or "",
+                entrada=input_pda_t_entrada.value or "",
+                desapila=input_pda_t_desapila.value or "",
+                destino=input_pda_t_destino.value or "",
+                apila=input_pda_t_apila.value or "",
+            )
+            input_pda_t_entrada.value = ""
+            input_pda_t_desapila.value = ""
+            input_pda_t_apila.value = ""
+            _limpiar_sim_pda()
+            actualizar_vista_pda_definicion()
+            txt_status_pda_def.value = f":) Transición agregada: {t}"
+            txt_status_pda_def.color = VERDE
+        except Exception as err:
+            txt_status_pda_def.value = f":( {err}"
+            txt_status_pda_def.color = ROJO
+        page.update()
+
+    def eliminar_transicion_pda_click(indice):
+        pda_actual.eliminar_transicion(indice)
+        _limpiar_sim_pda()
+        actualizar_vista_pda_definicion()
+        txt_status_pda_def.value = "Transición eliminada."
+        txt_status_pda_def.color = TENUE
+        page.update()
+
+    # --- Controles y lógica de 2.2 Simulación gráfica de AP -------------------
+    input_cadena_pda = campo("Cadena de entrada para AP (vacío = λ)", width=310)
+    txt_resultado_sim_pda = ft.Text("", size=16, weight=ft.FontWeight.BOLD)
+    txt_info_paso_pda = ft.Text("", size=13, color=TENUE, font_family="Consolas")
+
+    dropdown_recorrido_pda = ft.Dropdown(
+        label="Recorrido / Rama de ejecución",
+        width=360,
+        options=[],
+        visible=False,
+        border_radius=10,
+        border_color=BORDE,
+        focused_border_color=ACENTO,
+        filled=True,
+        bgcolor=TARJETA_2,
+        text_size=13,
+    )
+
+    btn_pda_anterior = boton_secundario("Anterior", ft.icons.SKIP_PREVIOUS, disabled=True)
+    btn_pda_siguiente = boton_primario("Siguiente", ft.icons.SKIP_NEXT, disabled=True)
+    btn_pda_reiniciar = boton_secundario("Reiniciar", ft.icons.REPLAY, disabled=True)
+
+    row_estado_pda_inspect = ft.Row(wrap=True, spacing=12, run_spacing=12)
+    col_visual_pila = ft.Column(spacing=6, horizontal_alignment=ft.CrossAxisAlignment.CENTER)
+
+    tabla_configs_pda = estilo_tabla(
+        ft.DataTable(
+            columns=[
+                ft.DataColumn(ft.Text("ID")),
+                ft.DataColumn(ft.Text("Estado")),
+                ft.DataColumn(ft.Text("Entrada pendiente")),
+                ft.DataColumn(ft.Text("Tope")),
+                ft.DataColumn(ft.Text("Pila (tope → fondo)")),
+                ft.DataColumn(ft.Text("Transición aplicada")),
+                ft.DataColumn(ft.Text("Estatus")),
+            ],
+            rows=[],
+        )
+    )
+
+    def _renderizar_pila_visual(pila_tupla):
+        col_visual_pila.controls.clear()
+        col_visual_pila.controls.append(
+            ft.Text("TOPE DE PILA", size=11, weight=ft.FontWeight.BOLD, color=AMBAR)
+        )
+        if not pila_tupla:
+            col_visual_pila.controls.append(
+                ft.Container(
+                    content=ft.Text("∅ (Pila vacía)", size=13, color=TENUE, font_family="Consolas"),
+                    width=190,
+                    padding=ft.padding.symmetric(vertical=12, horizontal=10),
+                    alignment=ft.alignment.center,
+                    border_radius=8,
+                    bgcolor=TARJETA_2,
+                    border=ft.border.all(1, BORDE),
+                )
+            )
+            return
+
+        for idx, simbolo in enumerate(pila_tupla):
+            es_tope = idx == 0
+            color_celda = AMBAR if es_tope else ACENTO
+            col_visual_pila.controls.append(
+                ft.Container(
+                    content=ft.Row(
+                        [
+                            ft.Text(
+                                str(simbolo),
+                                size=14,
+                                weight=ft.FontWeight.BOLD,
+                                color=TEXTO,
+                                font_family="Consolas",
+                            ),
+                            ft.Text(
+                                "← tope" if es_tope else "",
+                                size=11,
+                                color=AMBAR,
+                            ),
+                        ],
+                        alignment=ft.MainAxisAlignment.SPACE_BETWEEN,
+                    ),
+                    width=190,
+                    padding=ft.padding.symmetric(vertical=8, horizontal=14),
+                    border_radius=8,
+                    bgcolor=mezclar(color_celda, TARJETA, 0.25 if es_tope else 0.12),
+                    border=ft.border.all(2 if es_tope else 1, color_celda),
+                )
+            )
+
+    def _seleccionar_recorrido_por_config(id_config_objetivo):
+        nonlocal indice_recorrido_pda, indice_paso_pda
+        if not resultado_sim_pda:
+            return
+        for r_idx, camino in enumerate(resultado_sim_pda.recorridos):
+            for p_idx, cfg in enumerate(camino):
+                if cfg.id_config == id_config_objetivo:
+                    indice_recorrido_pda = r_idx
+                    indice_paso_pda = p_idx
+                    dropdown_recorrido_pda.value = str(r_idx)
+                    actualizar_vista_paso_pda()
+                    return
+
+    def actualizar_vista_paso_pda():
+        if not resultado_sim_pda:
+            return
+        recorridos = resultado_sim_pda.recorridos
+        camino = recorridos[indice_recorrido_pda]
+        total_pasos = len(camino) - 1
+        cfg = camino[indice_paso_pda]
+        es_ultimo = indice_paso_pda == total_pasos
+
+        btn_pda_anterior.disabled = indice_paso_pda <= 0
+        btn_pda_siguiente.disabled = indice_paso_pda >= total_pasos
+        btn_pda_reiniciar.disabled = False
+
+        txt_info_paso_pda.value = (
+            f"Recorrido {indice_recorrido_pda + 1}/{len(recorridos)}  |  "
+            f"Transición {indice_paso_pda} de {total_pasos}  |  "
+            f"Configuraciones totales exploradas: {resultado_sim_pda.total_configuraciones}"
+        )
+
+        # Tarjetas de inspección: Estado, Transición, Entrada pendiente, Tope
+        trans_txt = str(cfg.transicion) if cfg.transicion else "Inicio (sin transición previa)"
+        ent_pend_txt = cfg.entrada_pendiente if cfg.entrada_pendiente != "" else "λ (toda leída)"
+
+        row_estado_pda_inspect.controls = [
+            ficha(f"Estado actual: {cfg.estado}", ACENTO),
+            ficha(f"Entrada pendiente: {ent_pend_txt}", VERDE if cfg.entrada_pendiente == "" else AMBAR),
+            ficha(f"Tope de pila: {cfg.tope}", AMBAR),
+            ficha(f"Pila completa: {cfg.pila_texto}", MORADO),
+            ficha(f"Paso: {trans_txt}", TEXTO),
+        ]
+
+        _renderizar_pila_visual(cfg.pila)
+
+        # Tabla de configuraciones concurrentes en el mismo nivel de transición (no determinismo)
+        configs_nivel = resultado_sim_pda.configuraciones_por_paso.get(cfg.paso, [cfg])
+        filas_cfg = []
+        for c in configs_nivel:
+            es_esta = c.id_config == cfg.id_config
+            estatus = "ACEPTADA" if c.es_aceptada else ("Activa aquí" if es_esta else "Rama paralela")
+            color_est = VERDE if c.es_aceptada else (AMBAR if es_esta else TENUE)
+            filas_cfg.append(
+                ft.DataRow(
+                    selected=es_esta,
+                    on_select_changed=lambda _, cid=c.id_config: _seleccionar_recorrido_por_config(cid),
+                    cells=[
+                        ft.DataCell(ft.Text(f"#{c.id_config}", font_family="Consolas")),
+                        ft.DataCell(ft.Text(c.estado, weight=ft.FontWeight.BOLD)),
+                        ft.DataCell(ft.Text(c.entrada_pendiente or "λ", font_family="Consolas")),
+                        ft.DataCell(ft.Text(c.tope, font_family="Consolas", color=AMBAR)),
+                        ft.DataCell(ft.Text(c.pila_texto, font_family="Consolas")),
+                        ft.DataCell(ft.Text(c.transicion.etiqueta() if c.transicion else "Inicio")),
+                        ft.DataCell(ft.Text(estatus, color=color_est, weight=ft.FontWeight.BOLD)),
+                    ],
+                )
+            )
+        tabla_configs_pda.rows = filas_cfg
+
+        aristas = {cfg.arista_activa} if cfg.arista_activa else set()
+        panel_pda_sim.resaltar(
+            estados_activos={cfg.estado},
+            aristas_activas=aristas,
+            color=VERDE if cfg.es_aceptada else AMBAR,
+            es_final_aceptado=es_ultimo and cfg.es_aceptada,
+        )
+        page.update()
+
+    def ejecutar_simulacion_pda(_=None):
+        nonlocal resultado_sim_pda, indice_recorrido_pda, indice_paso_pda
+        cadena = (input_cadena_pda.value or "").strip()
+
+        try:
+            resultado_sim_pda = SimuladorPDA.simular(pda_actual, cadena)
+            indice_recorrido_pda = 0
+            indice_paso_pda = 0
+
+            if panel_pda_sim.objeto is not pda_actual:
+                panel_pda_sim.mostrar(pda_actual)
+
+            if resultado_sim_pda.aceptada:
+                txt_resultado_sim_pda.value = (
+                    f"¡CADENA ACEPTADA! ('{cadena or 'λ'}') — Criterio cumplido en al menos un recorrido."
+                )
+                txt_resultado_sim_pda.color = VERDE
+            else:
+                txt_resultado_sim_pda.value = (
+                    f"CADENA RECHAZADA ('{cadena or 'λ'}') — Ningún recorrido consumió toda la cadena cumpliendo el criterio."
+                )
+                txt_resultado_sim_pda.color = ROJO
+
+            opciones_rec = []
+            for idx, rec in enumerate(resultado_sim_pda.recorridos):
+                ultimo = rec[-1]
+                tag = "ACEPTADA" if ultimo.es_aceptada else "Rechazada"
+                opciones_rec.append(
+                    ft.dropdown.Option(
+                        key=str(idx),
+                        text=f"Recorrido {idx + 1} ({tag} • {len(rec) - 1} transiciones)",
+                    )
+                )
+            dropdown_recorrido_pda.options = opciones_rec
+            dropdown_recorrido_pda.value = "0"
+            dropdown_recorrido_pda.visible = len(opciones_rec) > 1
+
+            actualizar_vista_paso_pda()
+        except Exception as err:
+            txt_resultado_sim_pda.value = f":( Error al simular AP: {err}"
+            txt_resultado_sim_pda.color = ROJO
+            page.update()
+
+    def al_cambiar_recorrido_pda(e):
+        nonlocal indice_recorrido_pda, indice_paso_pda
+        if not resultado_sim_pda or dropdown_recorrido_pda.value is None:
+            return
+        indice_recorrido_pda = int(dropdown_recorrido_pda.value)
+        indice_paso_pda = 0
+        actualizar_vista_paso_pda()
+
+    dropdown_recorrido_pda.on_change = al_cambiar_recorrido_pda
+
+    def pda_paso_anterior_click(_):
+        nonlocal indice_paso_pda
+        if indice_paso_pda > 0:
+            indice_paso_pda -= 1
+            actualizar_vista_paso_pda()
+
+    def pda_paso_siguiente_click(_):
+        nonlocal indice_paso_pda
+        if resultado_sim_pda:
+            camino = resultado_sim_pda.recorridos[indice_recorrido_pda]
+            if indice_paso_pda < len(camino) - 1:
+                indice_paso_pda += 1
+                actualizar_vista_paso_pda()
+
+    def pda_paso_reiniciar_click(_):
+        nonlocal indice_paso_pda
+        if resultado_sim_pda:
+            indice_paso_pda = 0
+            actualizar_vista_paso_pda()
+
+    btn_pda_anterior.on_click = pda_paso_anterior_click
+    btn_pda_siguiente.on_click = pda_paso_siguiente_click
+    btn_pda_reiniciar.on_click = pda_paso_reiniciar_click
 
     # =========================================================================
     # VISTAS
@@ -2509,7 +2993,6 @@ def main(page: ft.Page):
                             ),
                             btn_descargar_afd_subconjuntos,
                         ),
-
                         txt_info_afd,
                     ],
                     "Conversión",
@@ -2543,7 +3026,7 @@ def main(page: ft.Page):
                                 ft.icons.COMPRESS,
                                 on_click=ejecutar_minimizacion_afd,
                             ),
-                            btn_descargar_afd_minimo
+                            btn_descargar_afd_minimo,
                         ),
                         txt_info_minimizacion,
                     ],
@@ -2705,6 +3188,144 @@ def main(page: ft.Page):
                 ),
             ]
         ),
+        # -------------------------------------------- AP 2.1 Definición y diagrama
+        "pila_def": construir_vista(
+            [
+                encabezado_vista(
+                    "Autómata de Pila — Definición y dibujo",
+                    "Define estados, transiciones (lectura, desapila / apila), símbolo inicial de pila y criterio de aceptación.",
+                ),
+                tarjeta(
+                    [
+                        fila_botones(
+                            dropdown_ejemplo_pda,
+                            boton_primario(
+                                "Cargar ejemplo",
+                                ft.icons.AUTO_AWESOME,
+                                on_click=cargar_ejemplo_pda_click,
+                            ),
+                            boton_secundario(
+                                "Nuevo AP vacío",
+                                ft.icons.CLEAR_ALL,
+                                on_click=limpiar_pda_click,
+                            ),
+                            boton_primario(
+                                "Ir a simulación gráfica",
+                                ft.icons.PLAY_ARROW,
+                                on_click=lambda _: ir_a("pila_sim"),
+                            ),
+                        ),
+                        fila_botones(
+                            input_pda_simbolo_pila,
+                            dropdown_pda_criterio,
+                            boton_secundario(
+                                "Aplicar configuración",
+                                ft.icons.CHECK,
+                                on_click=aplicar_config_general_pda,
+                            ),
+                        ),
+                        txt_status_pda_def,
+                    ],
+                    "Configuración general y plantillas",
+                    icono=ft.icons.TUNE,
+                ),
+                panel_pda_def.card,
+                pareja(
+                    tarjeta(
+                        [
+                            fila_botones(
+                                input_pda_estado,
+                                chk_pda_inicial,
+                                chk_pda_final,
+                                boton_primario(
+                                    "Guardar estado",
+                                    ft.icons.ADD_CIRCLE_OUTLINE,
+                                    on_click=agregar_estado_pda_click,
+                                ),
+                            ),
+                            row_chips_estados_pda,
+                            caja_codigo(txt_definicion_formal_pda),
+                        ],
+                        "Estados y definición formal",
+                        icono=ft.icons.ACCOUNT_TREE,
+                        col={"xs": 12, "lg": 5},
+                    ),
+                    tarjeta(
+                        [
+                            fila_botones(
+                                input_pda_t_origen,
+                                input_pda_t_entrada,
+                                input_pda_t_desapila,
+                                input_pda_t_destino,
+                                input_pda_t_apila,
+                                boton_primario(
+                                    "Agregar transición",
+                                    ft.icons.ADD,
+                                    on_click=agregar_transicion_pda_click,
+                                ),
+                            ),
+                            con_scroll_horizontal(tabla_transiciones_pda),
+                        ],
+                        "Transiciones δ(q, a, X) → (p, γ)",
+                        "Deja Lectura, Desapila o Apila vacíos para representar λ",
+                        icono=ft.icons.TABLE_CHART,
+                        col={"xs": 12, "lg": 7},
+                    ),
+                ),
+            ]
+        ),
+        # --------------------------------------------- AP 2.2 Simulación gráfica
+        "pila_sim": construir_vista(
+            [
+                encabezado_vista(
+                    "Autómata de Pila — Simulación gráfica",
+                    "Avanza o retrocede transición por transición visualizando el estado activo, la pila y las configuraciones paralelas.",
+                ),
+                tarjeta(
+                    [
+                        fila_botones(
+                            input_cadena_pda,
+                            boton_primario(
+                                "Simular cadena",
+                                ft.icons.PLAY_ARROW,
+                                on_click=ejecutar_simulacion_pda,
+                            ),
+                            btn_pda_anterior,
+                            btn_pda_siguiente,
+                            btn_pda_reiniciar,
+                            dropdown_recorrido_pda,
+                        ),
+                        txt_info_paso_pda,
+                        txt_resultado_sim_pda,
+                        row_estado_pda_inspect,
+                    ],
+                    "Control de simulación paso a paso",
+                    icono=ft.icons.PLAY_ARROW,
+                ),
+                pareja(
+                    ft.Container(panel_pda_sim.card, col={"xs": 12, "lg": 9}),
+                    tarjeta(
+                        [
+                            ft.Container(
+                                content=col_visual_pila,
+                                alignment=ft.alignment.center,
+                                padding=10,
+                            )
+                        ],
+                        "Pila actual",
+                        "Tope → Fondo",
+                        icono=ft.icons.LAYERS,
+                        col={"xs": 12, "lg": 3},
+                    ),
+                ),
+                tarjeta(
+                    [con_scroll_horizontal(tabla_configs_pda)],
+                    "Configuraciones en este paso (ramificaciones no deterministas)",
+                    "Haz clic en una fila para cambiar el diagrama al recorrido de esa configuración",
+                    icono=ft.icons.CALL_SPLIT,
+                ),
+            ]
+        ),
     }
 
     # =========================================================================
@@ -2754,10 +3375,17 @@ def main(page: ft.Page):
                 ("Autómata a ER", ft.icons.TRANSFORM, "a_regex"),
             ],
         ),
+        (
+            "Autómata de pila",
+            [
+                ("Definición y editor (AP)", ft.icons.EDIT_NOTE, "pila_def"),
+                ("Simulación gráfica (AP)", ft.icons.LAYERS, "pila_sim"),
+            ],
+        ),
         ("Herramientas", [("Operaciones avanzadas", ft.icons.CALCULATE, "operaciones")]),
     ]
 
-    refs_menu = {}  # grupo -> (contenedor, texto)
+    refs_menu = {}
     grupo_de_vista = {}
 
     def resaltar_menu(vista_id):
@@ -2769,7 +3397,7 @@ def main(page: ft.Page):
 
     def crear_elemento_menu(grupo, destino):
         texto = ft.Text(grupo, size=13, weight=ft.FontWeight.W_500, color=TENUE)
-        if isinstance(destino, str):  # acceso directo a una vista
+        if isinstance(destino, str):
             grupo_de_vista[destino] = grupo
             contenedor = ft.Container(
                 content=texto,
@@ -2860,6 +3488,7 @@ def main(page: ft.Page):
 
     page.add(ft.Column([barra_superior, zona_contenido], spacing=0, expand=True))
     actualizar_vistas_definicion()
+    actualizar_vista_pda_definicion(forzar_layout=True)
 
 
 if __name__ == "__main__":
