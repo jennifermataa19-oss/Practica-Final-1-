@@ -26,14 +26,13 @@ from thompson import ConstructorThompson
 from eliminacion_estados import EliminadorEstados
 from operaciones_avanzadas import OperacionesAvanzadas
 
-# --- Módulos de Autómatas de Pila (P6) y Gramáticas (P7) ---------------------
+# --- Módulo de Autómatas de Pila y Gramáticas (GIC) --------------------------
 from automata_pila import AutomataPila, SimuladorPDA, EJEMPLOS_PDA
 from gramatica_a_pda import (
     GramaticaIndependienteContexto,
     ConversorGICaPDA,
     EJEMPLOS_GIC,
 )
-
 
 # =============================================================================
 # PALETA
@@ -436,17 +435,6 @@ def _calcular_layout_inicial(estados, inicial, aristas, sep_x, sep_y):
     return {e: (capa[e] * sep_x, ypos[e]) for e in estados}
 
 
-def _formatear_etiqueta_arista(simbolos):
-    """Agrupa etiquetas de arista; si hay muchas transiciones PDA en un mismo arco, las divide en líneas."""
-    ordenados = sorted(simbolos, key=lambda s: (s == "λ", s))
-    if any("," in s for s in ordenados):
-        if len(ordenados) <= 2:
-            return " | ".join(ordenados)
-        grupos = [" | ".join(ordenados[i:i + 2]) for i in range(0, len(ordenados), 2)]
-        return "\n".join(grupos)
-    return ",".join(ordenados)
-
-
 def geometria_diagrama(auto, posiciones=None, estados_activos=None, aristas_activas=None):
     """
     Calcula la geometría del autómata usando exclusivamente flechas rectas.
@@ -460,12 +448,14 @@ def geometria_diagrama(auto, posiciones=None, estados_activos=None, aristas_acti
     activos_set = set(estados_activos) if estados_activos else set()
     aristas_set = set(aristas_activas) if aristas_activas else set()
 
+    # Aristas agrupadas: (origen, destino) -> símbolos
     aristas = {}
     for (origen, simbolo), destinos in auto.transiciones.items():
         for destino in _como_conjunto(destinos):
             if origen in conjunto and destino in conjunto:
                 aristas.setdefault((origen, destino), set()).add(etiqueta_simbolo(simbolo))
 
+    # Tamaños según la longitud de los nombres
     max_nombre = max((len(str(e)) for e in estados), default=1)
     radio = min(42.0, max(24.0, 4.6 * max_nombre + 8))
     fuente = 14 if max_nombre <= 3 else 12 if max_nombre <= 5 else 11 if max_nombre <= 7 else 10
@@ -483,7 +473,7 @@ def geometria_diagrama(auto, posiciones=None, estados_activos=None, aristas_acti
 
     prims = []
     etiquetas = []
-    lim = [math.inf, math.inf, -math.inf, -math.inf]
+    lim = [math.inf, math.inf, -math.inf, -math.inf]  # minx, miny, maxx, maxy
 
     def abarcar(x, y, mx=0.0, my=None):
         my = mx if my is None else my
@@ -493,11 +483,10 @@ def geometria_diagrama(auto, posiciones=None, estados_activos=None, aristas_acti
         lim[3] = max(lim[3], y + my)
 
     def poner_etiqueta(x, y, texto, activa=False):
-        lineas = texto.split("\n")
-        max_chars = max(len(l) for l in lineas)
         etiquetas.append((x, y, texto, activa))
-        abarcar(x, y, (max_chars * 7.0 + 14) / 2, len(lineas) * 9)
+        abarcar(x, y, (len(texto) * 7.0 + 12) / 2, 9)
 
+    # Estados
     for e in estados:
         x, y = pos[e]
         es_activo = e in activos_set
@@ -507,14 +496,15 @@ def geometria_diagrama(auto, posiciones=None, estados_activos=None, aristas_acti
             prims.append(("inicial", (x - radio_ext(e) - 1, y)))
             abarcar(x - radio_ext(e) - 42, y)
 
+    # Transiciones (todas con segmentos rectos)
     orden = sorted(aristas.items(), key=lambda kv: (clave_estado(kv[0][0]), clave_estado(kv[0][1])))
     for (o, d), simbolos in orden:
-        texto = _formatear_etiqueta_arista(simbolos)
-        n_lineas = texto.count("\n") + 1
+        sep_etiq = " | " if any("," in s for s in simbolos) else ","
+        texto = sep_etiq.join(sorted(simbolos, key=lambda s: (s == "λ", s)))
         ro, rd = radio_ext(o), radio_ext(d)
         es_activa = (o, d) in aristas_set
 
-        if o == d:
+        if o == d:  # Bucle sobre el mismo estado como polilínea recta de 3 tramos
             x, y = pos[o]
             arriba = sum(
                 1 for n in estados
@@ -538,7 +528,7 @@ def geometria_diagrama(auto, posiciones=None, estados_activos=None, aristas_acti
             prims.append(("flecha", tip, (ux, uy), es_activa))
             abarcar(p1[0], p1[1], 4)
             abarcar(p2[0], p2[1], 4)
-            poner_etiqueta(x, y + s * (ro + 40.0 + n_lineas * 7.5), texto, es_activa)
+            poner_etiqueta(x, y + s * (ro + 46.0), texto, es_activa)
             continue
 
         (x0, y0), (x1, y1) = pos[o], pos[d]
@@ -571,12 +561,7 @@ def geometria_diagrama(auto, posiciones=None, estados_activos=None, aristas_acti
             signo = 1.0
         else:
             signo = 1.0 if nx < 0 else -1.0
-        poner_etiqueta(
-            medio[0] + nx * signo * (10.0 + n_lineas * 5.0),
-            medio[1] + ny * signo * (10.0 + n_lineas * 5.0),
-            texto,
-            es_activa,
-        )
+        poner_etiqueta(medio[0] + nx * signo * 13.0, medio[1] + ny * signo * 13.0, texto, es_activa)
 
     margen = 36.0
     if es_manual:
@@ -608,10 +593,8 @@ def _texto_canvas(x, y, valor, size, color, negrita=False):
     try:
         return cv.Text(x, y, valor, style=estilo, alignment=ft.alignment.center)
     except TypeError:
-        lineas = valor.split("\n")
-        ancho = max(len(l) for l in lineas) * size * 0.58
-        alto = len(lineas) * size * 1.2
-        return cv.Text(x - ancho / 2, y - alto / 2, valor, style=estilo)
+        ancho = len(valor) * size * 0.58
+        return cv.Text(x - ancho / 2, y - size * 0.6, valor, style=estilo)
 
 
 def _flecha_canvas(punta, direccion, color, largo=11.0, semiancho=4.8):
@@ -715,16 +698,13 @@ def construir_shapes(prims, etiquetas, ox, oy, color_resaltado=AMBAR, es_final_a
     )
     for (x, y, texto, activa) in etiquetas:
         x, y = x + ox, y + oy
-        lineas = texto.split("\n")
-        max_chars = max(len(l) for l in lineas)
-        ancho = max_chars * 7.0 + 14
-        alto_caja = len(lineas) * 18
+        ancho = len(texto) * 7.0 + 12
         capa_texto.append(
             cv.Rect(
                 x - ancho / 2,
-                y - alto_caja / 2,
+                y - 9,
                 ancho,
-                alto_caja,
+                18,
                 border_radius=ft.border_radius.all(5),
                 paint=fondo_etiqueta_activa if activa else fondo_etiqueta,
             )
@@ -733,9 +713,9 @@ def construir_shapes(prims, etiquetas, ox, oy, color_resaltado=AMBAR, es_final_a
             capa_texto.append(
                 cv.Rect(
                     x - ancho / 2,
-                    y - alto_caja / 2,
+                    y - 9,
                     ancho,
-                    alto_caja,
+                    18,
                     border_radius=ft.border_radius.all(5),
                     paint=borde_etiqueta_activa,
                 )
@@ -1023,7 +1003,7 @@ class PanelDiagrama:
 # APLICACIÓN
 # =============================================================================
 def main(page: ft.Page):
-    page.title = "Simulador de Autómatas Finitos, Expresiones Regulares, AP y GIC"
+    page.title = "Simulador de Autómatas Finitos, Expresiones Regulares y Autómatas de Pila"
     page.theme_mode = ft.ThemeMode.DARK
     page.theme = ft.Theme(color_scheme_seed=ACENTO)
     page.dark_theme = ft.Theme(color_scheme_seed=ACENTO)
@@ -1048,15 +1028,14 @@ def main(page: ft.Page):
     resultado_op1_actual = {}
     vista_actual = "editor"
 
-    # Estado de Autómata de Pila (Práctica 6)
+    # Estado de Autómata de Pila (Ejercicio 2)
     pda_actual: AutomataPila = EJEMPLOS_PDA["anbn_final"][1]()
     resultado_sim_pda = None
     indice_recorrido_pda = 0
     indice_paso_pda = 0
-
-    # Estado de Gramática Independiente del Contexto (Práctica 7)
     resultado_gic_actual = None
 
+    
     # -------------------------------------------------------------------------
     # COMPONENTES: Definición y archivos
     # -------------------------------------------------------------------------
@@ -1377,11 +1356,12 @@ def main(page: ft.Page):
     panel_thompson = PanelDiagrama("AFN-λ generado")
     panel_er = PanelDiagrama("Diagrama del autómata")
 
-    # Paneles reutilizados para Autómata de Pila (P6) y Gramática -> AP (P7)
+    # Paneles reutilizados para Autómata de Pila y Gramática -> AP
     panel_pda_def = PanelDiagrama("Diagrama del Autómata de Pila")
     panel_pda_sim = PanelDiagrama("Diagrama del Autómata de Pila (Simulación)")
     panel_gic_pda = PanelDiagrama("Diagrama del Autómata de Pila generado desde la GIC")
 
+    # Paneles que siempre muestran el autómata cargado (se redibujan al entrar a la vista)
     paneles_por_vista = {
         "editor": [panel_def],
         "simulacion": [panel_sim],
@@ -2299,7 +2279,7 @@ def main(page: ft.Page):
         page.update()
 
     # =========================================================================
-    # PRÁCTICA 6 · AUTÓMATAS DE PILA (2.1 Definición y 2.2 Simulación gráfica)
+    # EJERCICIO 2 · AUTÓMATAS DE PILA (2.1 Definición y 2.2 Simulación gráfica)
     # =========================================================================
     txt_status_pda_def = ft.Text("", size=13, weight=ft.FontWeight.BOLD)
     txt_definicion_formal_pda = ft.Text("", size=13, selectable=True, font_family="Consolas")
@@ -2400,6 +2380,7 @@ def main(page: ft.Page):
             f"• Criterio de aceptación = {criterio_legible}"
         )
 
+        # Chips interactivos de estados
         chips = []
         for est in sorted(pda_actual.estados, key=clave_estado):
             es_ini = est == pda_actual.estado_inicial
@@ -2430,6 +2411,7 @@ def main(page: ft.Page):
             )
         row_chips_estados_pda.controls = chips
 
+        # Tabla de transiciones δ
         filas = []
         for idx, t in enumerate(pda_actual.lista_transiciones):
             filas.append(
@@ -2553,7 +2535,7 @@ def main(page: ft.Page):
         txt_status_pda_def.color = TENUE
         page.update()
 
-    # --- Controles y lógica de Simulación gráfica de AP -----------------------
+    # --- Controles y lógica de 2.2 Simulación gráfica de AP -------------------
     input_cadena_pda = campo("Cadena de entrada para AP (vacío = λ)", width=310)
     txt_resultado_sim_pda = ft.Text("", size=16, weight=ft.FontWeight.BOLD)
     txt_info_paso_pda = ft.Text("", size=13, color=TENUE, font_family="Consolas")
@@ -2674,6 +2656,7 @@ def main(page: ft.Page):
             f"Configuraciones totales exploradas: {resultado_sim_pda.total_configuraciones}"
         )
 
+        # Tarjetas de inspección: Estado, Transición, Entrada pendiente, Tope
         trans_txt = str(cfg.transicion) if cfg.transicion else "Inicio (sin transición previa)"
         ent_pend_txt = cfg.entrada_pendiente if cfg.entrada_pendiente != "" else "λ (toda leída)"
 
@@ -2687,6 +2670,7 @@ def main(page: ft.Page):
 
         _renderizar_pila_visual(cfg.pila)
 
+        # Tabla de configuraciones concurrentes en el mismo nivel de transición (no determinismo)
         configs_nivel = resultado_sim_pda.configuraciones_por_paso.get(cfg.paso, [cfg])
         filas_cfg = []
         for c in configs_nivel:
@@ -2795,7 +2779,6 @@ def main(page: ft.Page):
     btn_pda_anterior.on_click = pda_paso_anterior_click
     btn_pda_siguiente.on_click = pda_paso_siguiente_click
     btn_pda_reiniciar.on_click = pda_paso_reiniciar_click
-
     # =========================================================================
     # PRÁCTICA 7 · GRAMÁTICA INDEPENDIENTE DEL CONTEXTO → AP (2.1)
     # =========================================================================
@@ -2948,7 +2931,6 @@ def main(page: ft.Page):
             txt_criterio_gic_pda.value = f"{res.criterio_titulo}\n{res.criterio_detalle}"
             txt_criterio_gic_pda.color = VERDE
 
-            # Tabla 1: Correspondencia entre cada producción y su transición λ
             filas_prod = []
             for idx, item in enumerate(res.correspondencia_producciones, start=1):
                 filas_prod.append(
@@ -2983,7 +2965,6 @@ def main(page: ft.Page):
                 )
             tabla_corresp_producciones.rows = filas_prod
 
-            # Tabla 2: Transiciones de lectura para cada terminal
             filas_lect = []
             for item in res.transiciones_lectura:
                 filas_lect.append(
@@ -3037,7 +3018,6 @@ def main(page: ft.Page):
         ir_a("pila_sim")
 
     btn_cargar_gic_en_simulador.on_click = enviar_pda_de_gic_a_simulador
-
     # =========================================================================
     # VISTAS
     # =========================================================================
@@ -3367,13 +3347,13 @@ def main(page: ft.Page):
                         ),
                         txt_status_regex,
                     ],
-                    "Entrada",
-                    icono=ft.icons.FUNCTIONS,
+                    "Expresión regular",
+                    icono=ft.icons.CODE,
                 ),
                 panel_thompson.card,
                 tarjeta(
                     [caja_codigo(txt_pasos_thompson)],
-                    "Pasos de la construcción",
+                    "Construcción paso a paso",
                     icono=ft.icons.CHECKLIST,
                 ),
                 tarjeta(
@@ -3383,102 +3363,88 @@ def main(page: ft.Page):
                 ),
             ]
         ),
-        # ------------------------------------------------------- P4 Autómata → ER
+        # ------------------------------------------------------ P4 Autómata → ER
         "a_regex": construir_vista(
             [
                 encabezado_vista(
                     "Autómata a expresión regular",
-                    "Eliminación de estados sobre el autómata cargado.",
+                    "Importa un AFD, verifica su determinismo y obtén la expresión regular por eliminación de estados.",
                 ),
+                panel_er.card,
                 tarjeta(
                     [
                         fila_botones(
                             boton_primario(
-                                "Obtener expresión regular",
-                                ft.icons.REPLAY_CIRCLE_FILLED,
+                                "Verificar y obtener ER",
+                                ft.icons.AUTO_FIX_HIGH,
                                 on_click=ejecutar_conversion_a_regex,
-                            ),
-                            txt_status_ej3,
+                            )
                         ),
-                        caja_codigo(txt_resultado_regex_final),
+                        txt_status_ej3,
                     ],
-                    "Expresión regular resultante",
-                    icono=ft.icons.FUNCTIONS,
+                    "Verificación",
+                    icono=ft.icons.TRANSFORM,
                 ),
-                panel_er.card,
+                tarjeta([caja_codigo(txt_resultado_regex_final)], "Resultado", icono=ft.icons.CODE),
                 tarjeta(
                     [caja_codigo(txt_historial_eliminacion)],
-                    "Historial de eliminación de estados",
+                    "Desglose del autómata generalizado",
                     icono=ft.icons.CHECKLIST,
                 ),
             ]
         ),
-        # ------------------------------------------------------- Operaciones sobre cadenas
-        "cadenas": construir_vista(
+        # ---------------------------------------------------- Operaciones avanzadas
+        "operaciones": construir_vista(
             [
                 encabezado_vista(
-                    "Prefijos, sufijos y subcadenas",
-                    "Calcula todos los prefijos, sufijos y subcadenas distintas de una cadena.",
+                    "Operaciones avanzadas",
+                    "Prefijos, sufijos y subcadenas de una cadena, y cerraduras sobre un alfabeto.",
                 ),
                 tarjeta(
                     [
                         fila_botones(
                             input_cadena_ops,
-                            boton_primario(
-                                "Calcular", ft.icons.CALCULATE, on_click=ejecutar_operacion_prefijos
-                            ),
+                            boton_primario("Calcular", ft.icons.PLAY_ARROW, on_click=ejecutar_operacion_prefijos),
                             boton_secundario(
-                                "Exportar informe (.txt)",
+                                "Guardar reporte (.txt)",
                                 ft.icons.SAVE,
                                 on_click=guardar_informe_operaciones,
                             ),
                         ),
                         txt_status_ops,
+                        col_resultado_ops,
                     ],
-                    "Entrada",
-                    icono=ft.icons.TEXT_FIELDS,
-                ),
-                col_resultado_ops,
-            ]
-        ),
-        # ------------------------------------------------------- Cerraduras Σ* y Σ+
-        "cerraduras": construir_vista(
-            [
-                encabezado_vista(
-                    "Cerradura de Kleene (Σ*) y positiva (Σ+)",
-                    "Genera las cadenas del alfabeto hasta una longitud máxima.",
+                    "Subcadenas, prefijos y sufijos",
+                    icono=ft.icons.CALCULATE,
                 ),
                 tarjeta(
                     [
+                        fila_botones(input_alfabeto_cerradura, input_longitud_max),
                         fila_botones(
-                            input_alfabeto_cerradura,
-                            input_longitud_max,
                             boton_primario(
-                                "Generar Σ* (Kleene)",
+                                "Calcular Σ* (Kleene)",
                                 ft.icons.ALL_INCLUSIVE,
-                                on_click=lambda _: ejecutar_cerradura(es_positiva=False),
+                                on_click=lambda _: ejecutar_cerradura(False),
                             ),
                             boton_secundario(
-                                "Generar Σ+ (Positiva)",
-                                ft.icons.ADD_CIRCLE_OUTLINE,
-                                on_click=lambda _: ejecutar_cerradura(es_positiva=True),
+                                "Calcular Σ⁺ (positiva)",
+                                ft.icons.ADD_CIRCLE,
+                                on_click=lambda _: ejecutar_cerradura(True),
                             ),
                         ),
+                        col_resultado_cerradura,
                     ],
-                    "Parámetros",
+                    "Cerradura de Kleene (Σ*) y cerradura positiva (Σ⁺)",
                     icono=ft.icons.ALL_INCLUSIVE,
-                ),
-                tarjeta(
-                    [col_resultado_cerradura], "Resultado", icono=ft.icons.CHECKLIST
                 ),
             ]
         ),
-        # ------------------------------------------- P6 · 2.1 Definición del AP
+        # -------------------------------------------- AP 2.1 Definición y diagrama
         "pila_def": construir_vista(
             [
                 encabezado_vista(
-                    "Autómata de pila — Definición (2.1)",
-                    "Define estados, alfabeto de entrada y pila, símbolo inicial Z₀, transiciones y criterio de aceptación.",
+                    "Autómata de Pila — Definición y dibujo",
+                    "Define estados, transiciones (lectura, desapila / apila), símbolo inicial de pila y criterio de aceptación.",
                 ),
                 tarjeta(
                     [
@@ -3486,30 +3452,35 @@ def main(page: ft.Page):
                             dropdown_ejemplo_pda,
                             boton_primario(
                                 "Cargar ejemplo",
-                                ft.icons.DOWNLOAD_DONE,
+                                ft.icons.AUTO_AWESOME,
                                 on_click=cargar_ejemplo_pda_click,
                             ),
                             boton_secundario(
                                 "Nuevo AP vacío",
-                                ft.icons.DELETE_SWEEP,
+                                ft.icons.CLEAR_ALL,
                                 on_click=limpiar_pda_click,
                             ),
+                            boton_primario(
+                                "Ir a simulación gráfica",
+                                ft.icons.PLAY_ARROW,
+                                on_click=lambda _: ir_a("pila_sim"),
+                            ),
                         ),
-                        ft.Divider(height=1, color=BORDE),
                         fila_botones(
                             input_pda_simbolo_pila,
                             dropdown_pda_criterio,
                             boton_secundario(
-                                "Aplicar parámetros",
+                                "Aplicar configuración",
                                 ft.icons.CHECK,
                                 on_click=aplicar_config_general_pda,
                             ),
                         ),
                         txt_status_pda_def,
                     ],
-                    "Parámetros generales y plantillas",
-                    icono=ft.icons.SETTINGS,
+                    "Configuración general y plantillas",
+                    icono=ft.icons.TUNE,
                 ),
+                panel_pda_def.card,
                 pareja(
                     tarjeta(
                         [
@@ -3523,54 +3494,43 @@ def main(page: ft.Page):
                                     on_click=agregar_estado_pda_click,
                                 ),
                             ),
-                            ft.Text("Estados actuales (→ inicial, * final):", size=12, color=TENUE),
                             row_chips_estados_pda,
+                            caja_codigo(txt_definicion_formal_pda),
                         ],
-                        "Estados (Q, q₀, F)",
-                        icono=ft.icons.RADIO_BUTTON_CHECKED,
-                        col={"xs": 12, "lg": 6},
+                        "Estados y definición formal",
+                        icono=ft.icons.ACCOUNT_TREE,
+                        col={"xs": 12, "lg": 5},
                     ),
                     tarjeta(
                         [
-                            caja_codigo(txt_definicion_formal_pda),
+                            fila_botones(
+                                input_pda_t_origen,
+                                input_pda_t_entrada,
+                                input_pda_t_desapila,
+                                input_pda_t_destino,
+                                input_pda_t_apila,
+                                boton_primario(
+                                    "Agregar transición",
+                                    ft.icons.ADD,
+                                    on_click=agregar_transicion_pda_click,
+                                ),
+                            ),
+                            con_scroll_horizontal(tabla_transiciones_pda),
                         ],
-                        "Definición formal (7-tupla)",
-                        icono=ft.icons.FUNCTIONS,
-                        col={"xs": 12, "lg": 6},
+                        "Transiciones δ(q, a, X) → (p, γ)",
+                        "Deja Lectura, Desapila o Apila vacíos para representar λ",
+                        icono=ft.icons.TABLE_CHART,
+                        col={"xs": 12, "lg": 7},
                     ),
                 ),
-                tarjeta(
-                    [
-                        nota(
-                            "Formato de transición δ(origen, lectura, desapila) → (destino, apila). "
-                            "Deja vacío para representar λ. En 'Apila', el primer carácter queda en el tope (ej. 'AZ' apila A sobre Z)."
-                        ),
-                        fila_botones(
-                            input_pda_t_origen,
-                            input_pda_t_entrada,
-                            input_pda_t_desapila,
-                            input_pda_t_destino,
-                            input_pda_t_apila,
-                            boton_primario(
-                                "Agregar transición",
-                                ft.icons.ADD,
-                                on_click=agregar_transicion_pda_click,
-                            ),
-                        ),
-                        con_scroll_horizontal(tabla_transiciones_pda),
-                    ],
-                    "Función de transición (δ)",
-                    icono=ft.icons.TABLE_CHART,
-                ),
-                panel_pda_def.card,
             ]
         ),
-        # ------------------------------------------- P6 · 2.2 Simulación gráfica AP
+        # --------------------------------------------- AP 2.2 Simulación gráfica
         "pila_sim": construir_vista(
             [
                 encabezado_vista(
-                    "Autómata de pila — Simulación gráfica (2.2)",
-                    "Ejecuta una cadena sobre el AP, explora recorridos no deterministas y observa el estado actual y el contenido de la pila.",
+                    "Autómata de Pila — Simulación gráfica",
+                    "Avanza o retrocede transición por transición visualizando el estado activo, la pila y las configuraciones paralelas.",
                 ),
                 tarjeta(
                     [
@@ -3584,8 +3544,8 @@ def main(page: ft.Page):
                             btn_pda_anterior,
                             btn_pda_siguiente,
                             btn_pda_reiniciar,
+                            dropdown_recorrido_pda,
                         ),
-                        dropdown_recorrido_pda,
                         txt_info_paso_pda,
                         txt_resultado_sim_pda,
                         row_estado_pda_inspect,
@@ -3594,39 +3554,26 @@ def main(page: ft.Page):
                     icono=ft.icons.PLAY_ARROW,
                 ),
                 pareja(
-                    ft.Container(content=panel_pda_sim.card, col={"xs": 12, "lg": 8}),
+                    ft.Container(panel_pda_sim.card, col={"xs": 12, "lg": 9}),
                     tarjeta(
                         [
-                            ft.Text(
-                                "El elemento superior es el tope activo de la pila.",
-                                size=12,
-                                color=TENUE,
-                            ),
                             ft.Container(
                                 content=col_visual_pila,
                                 alignment=ft.alignment.center,
-                                padding=12,
-                                bgcolor=CODIGO,
-                                border=ft.border.all(1, BORDE),
-                                border_radius=10,
-                            ),
+                                padding=10,
+                            )
                         ],
-                        "Contenido de la pila",
+                        "Pila actual",
+                        "Tope → Fondo",
                         icono=ft.icons.LAYERS,
-                        col={"xs": 12, "lg": 4},
+                        col={"xs": 12, "lg": 3},
                     ),
                 ),
                 tarjeta(
-                    [
-                        ft.Text(
-                            "Haz clic en cualquier fila para inspeccionar esa configuración en el diagrama y la pila.",
-                            size=12,
-                            color=TENUE,
-                        ),
-                        con_scroll_horizontal(tabla_configs_pda),
-                    ],
-                    "Configuraciones instantáneas (estado, entrada pendiente, pila)",
-                    icono=ft.icons.TABLE_CHART,
+                    [con_scroll_horizontal(tabla_configs_pda)],
+                    "Configuraciones en este paso (ramificaciones no deterministas)",
+                    "Haz clic en una fila para cambiar el diagrama al recorrido de esa configuración",
+                    icono=ft.icons.CALL_SPLIT,
                 ),
             ]
         ),
@@ -3714,184 +3661,181 @@ def main(page: ft.Page):
             ]
         ),
     }
+    
+    # =========================================================================
+    # BARRA SUPERIOR (menú minimalista, al estilo de JFLAP)
+    # =========================================================================
+    txt_resumen = ft.Text("Sin autómata", size=12, color=TEXTO, weight=ft.FontWeight.W_500)
+    punto_resumen = ft.Container(width=8, height=8, border_radius=4, bgcolor=TENUE)
 
-    # =========================================================================
-    # MENÚ SUPERIOR (con submenús desplegables por grupo)
-    # =========================================================================
-    GRUPOS = [
+    def ir_a(vista_id):
+        nonlocal vista_actual
+        vista_actual = vista_id
+        for vid, columna in vistas.items():
+            columna.visible = vid == vista_id
+        resaltar_menu(vista_id)
+        sincronizar_paneles()
+        page.update()
+
+    MENUS = [
+        ("Autómata", "editor"),
         (
-            "Autómata",
-            ft.icons.ACCOUNT_TREE,
+            "Archivo",
             [
-                ("editor", "Ver autómata", ft.icons.ACCOUNT_TREE),
-                ("simulacion", "Simulación paso a paso", ft.icons.PLAY_ARROW),
-                ("archivos", "Archivos (.jff / .json / .txt)", ft.icons.FOLDER_OPEN),
-                ("lote", "Validación en lote", ft.icons.CHECKLIST),
+                ("Abrir autómata o lote…", ft.icons.UPLOAD_FILE, abrir_dialogo_abrir),
+                ("Panel de archivos", ft.icons.FOLDER_OPEN, "archivos"),
             ],
         ),
         (
-            "Conversiones",
-            ft.icons.TRANSFORM,
+            "Simular",
             [
-                ("cerradura", "Cerradura λ y simulación directa", ft.icons.CALCULATE),
-                ("lambda", "AFN-λ → AFN", ft.icons.CLEANING_SERVICES),
-                ("afd", "AFN → AFD", ft.icons.MERGE_TYPE),
-                ("minimizar", "Minimizar AFD", ft.icons.COMPRESS),
+                ("Simulación paso a paso", ft.icons.PLAY_ARROW, "simulacion"),
+                ("Cerradura λ y simulación directa", ft.icons.ACCOUNT_TREE, "cerradura"),
+                ("Validación en lote", ft.icons.CHECKLIST, "lote"),
             ],
         ),
         (
-            "Expresiones regulares",
-            ft.icons.FUNCTIONS,
+            "Convertir",
             [
-                ("thompson", "ER → AFN-λ (Thompson)", ft.icons.AUTO_AWESOME),
-                ("a_regex", "Autómata → ER", ft.icons.REPLAY_CIRCLE_FILLED),
+                ("AFN-λ a AFN", ft.icons.CLEANING_SERVICES, "lambda"),
+                ("Conversión AFD", ft.icons.MERGE_TYPE, "afd"),
+                ("Minimizar AFD", ft.icons.COMPRESS, "minimizar"),
+            ],
+        ),
+        (
+            "Expresión regular",
+            [
+                ("ER a AFN-λ (Thompson)", ft.icons.CODE, "thompson"),
+                ("Autómata a ER", ft.icons.TRANSFORM, "a_regex"),
             ],
         ),
         (
             "Autómata de pila",
-            ft.icons.LAYERS,
             [
-                ("pila_def", "2.1 Definición del AP", ft.icons.TUNE),
-                ("pila_sim", "2.2 Simulación gráfica", ft.icons.PLAY_ARROW),
+                ("Definición y editor (AP)", ft.icons.EDIT_NOTE, "pila_def"),
+                ("Simulación gráfica (AP)", ft.icons.LAYERS, "pila_sim"),
             ],
         ),
         (
             "Gramática (GIC)",
-            ft.icons.BOOK,
             [
-                ("gic_pda", "2.1 GIC → Autómata de pila", ft.icons.TRANSFORM),
+                ("GIC → Autómata de pila (2.1)", ft.icons.TRANSFORM, "gic_pda"),
             ],
         ),
-        (
-            "Cadenas",
-            ft.icons.TEXT_FIELDS,
-            [
-                ("cadenas", "Prefijos, sufijos y subcadenas", ft.icons.TEXT_FIELDS),
-                ("cerraduras", "Cerraduras Σ* y Σ+", ft.icons.ALL_INCLUSIVE),
-            ],
+        ("Herramientas", [("Operaciones avanzadas", ft.icons.CALCULATE, "operaciones")]),
+    ]
+
+    refs_menu = {}
+    grupo_de_vista = {}
+
+    def resaltar_menu(vista_id):
+        activo = grupo_de_vista.get(vista_id)
+        for grupo, (contenedor, texto) in refs_menu.items():
+            es_activo = grupo == activo
+            contenedor.bgcolor = TARJETA_2 if es_activo else None
+            texto.color = TEXTO if es_activo else TENUE
+
+    def crear_elemento_menu(grupo, destino):
+        texto = ft.Text(grupo, size=13, weight=ft.FontWeight.W_500, color=TENUE)
+        if isinstance(destino, str):
+            grupo_de_vista[destino] = grupo
+            contenedor = ft.Container(
+                content=texto,
+                padding=ft.padding.symmetric(horizontal=12, vertical=9),
+                border_radius=8,
+                ink=True,
+                on_click=lambda _, v=destino: ir_a(v),
+            )
+            refs_menu[grupo] = (contenedor, texto)
+            return contenedor
+
+        contenedor = ft.Container(
+            content=ft.Row(
+                [texto, ft.Icon(ft.icons.ARROW_DROP_DOWN, size=18, color=TENUE)],
+                spacing=2,
+                tight=True,
+            ),
+            padding=ft.padding.symmetric(horizontal=12, vertical=9),
+            border_radius=8,
+        )
+        refs_menu[grupo] = (contenedor, texto)
+
+        elementos = []
+        for texto_item, icono, accion in destino:
+            if isinstance(accion, str):
+                grupo_de_vista[accion] = grupo
+                al_pulsar = lambda _, v=accion: ir_a(v)
+            else:
+                al_pulsar = lambda _, f=accion: f()
+            elementos.append(ft.PopupMenuItem(text=texto_item, icon=icono, on_click=al_pulsar))
+        return ft.PopupMenuButton(content=contenedor, items=elementos)
+
+    elementos_barra = [
+        ft.Container(
+            content=ft.Icon(ft.icons.HUB, size=18, color="#0b1020"),
+            width=30,
+            height=30,
+            border_radius=9,
+            bgcolor=ACENTO,
+            alignment=ft.alignment.center,
+        ),
+        ft.Text("Autómatas", size=15, weight=ft.FontWeight.BOLD, color=TEXTO),
+        ft.Container(width=14),
+    ]
+    for grupo, destino in MENUS:
+        elementos_barra.append(crear_elemento_menu(grupo, destino))
+    elementos_barra += [
+        ft.Container(expand=True),
+        ft.Container(
+            content=ft.Row([punto_resumen, txt_resumen], spacing=8, tight=True),
+            padding=ft.padding.symmetric(horizontal=12, vertical=6),
+            border_radius=20,
+            bgcolor=TARJETA_2,
+            border=ft.border.all(1, BORDE),
+        ),
+        ft.IconButton(
+            icon=ft.icons.FOLDER_OPEN,
+            icon_size=20,
+            icon_color=TENUE,
+            tooltip="Abrir autómata o lote",
+            on_click=abrir_dialogo_abrir,
+        ),
+        ft.IconButton(
+            icon=ft.icons.SAVE,
+            icon_size=20,
+            icon_color=TENUE,
+            tooltip="Guardar autómata",
+            on_click=abrir_dialogo_guardar,
         ),
     ]
 
-    grupo_de = {
-        clave: titulo_g
-        for titulo_g, _, items in GRUPOS
-        for clave, _, _ in items
-    }
-
-    botones_grupo = {}
-    items_menu = {}
-
-    def ir_a(clave):
-        nonlocal vista_actual
-        vista_actual = clave
-        for k, vista in vistas.items():
-            vista.visible = k == clave
-        grupo_activo = grupo_de.get(clave)
-        for titulo_g, boton in botones_grupo.items():
-            activo = titulo_g == grupo_activo
-            boton.style = ft.ButtonStyle(
-                bgcolor=mezclar(ACENTO, BARRA, 0.22) if activo else "transparent",
-                color=ACENTO if activo else TEXTO,
-                shape=ft.RoundedRectangleBorder(radius=8),
-                padding=ft.padding.symmetric(horizontal=12, vertical=10),
-            )
-        for k, item in items_menu.items():
-            item.leading.color = ACENTO if k == clave else TENUE
-            item.content.color = ACENTO if k == clave else TEXTO
-            item.content.weight = ft.FontWeight.BOLD if k == clave else ft.FontWeight.NORMAL
-        sincronizar_paneles()
-        page.update()
-
-    def menu_grupo(titulo_g, icono_g, items):
-        boton = ft.TextButton(
-            content=ft.Row(
-                [
-                    ft.Icon(icono_g, size=16),
-                    ft.Text(titulo_g, size=13, weight=ft.FontWeight.W_600),
-                    ft.Icon(ft.icons.ARROW_DROP_DOWN, size=18),
-                ],
-                spacing=6,
-                tight=True,
-            ),
-        )
-        botones_grupo[titulo_g] = boton
-
-        opciones = []
-        for clave, titulo_i, icono_i in items:
-            item = ft.PopupMenuItem(
-                leading=ft.Icon(icono_i, size=18, color=TENUE),
-                content=ft.Text(titulo_i, size=13, color=TEXTO),
-                on_click=lambda _, k=clave: ir_a(k),
-            )
-            items_menu[clave] = item
-            opciones.append(item)
-
-        return ft.PopupMenuButton(content=boton, items=opciones, tooltip=titulo_g)
-
-    punto_resumen = ft.Container(width=8, height=8, border_radius=4, bgcolor=TENUE)
-    txt_resumen = ft.Text("Sin autómata", size=12, color=TENUE)
-    pill_resumen = ft.Container(
-        content=ft.Row([punto_resumen, txt_resumen], spacing=8, tight=True),
-        padding=ft.padding.symmetric(horizontal=12, vertical=6),
-        border_radius=20,
-        bgcolor=TARJETA_2,
-        border=ft.border.all(1, BORDE),
-    )
-
     barra_superior = ft.Container(
+        content=ft.Row(elementos_barra, spacing=4, vertical_alignment=ft.CrossAxisAlignment.CENTER),
+        height=58,
         bgcolor=BARRA,
+        padding=ft.padding.symmetric(horizontal=18),
         border=ft.border.only(bottom=ft.BorderSide(1, BORDE)),
-        padding=ft.padding.symmetric(horizontal=20, vertical=10),
-        content=ft.Row(
-            [
-                ft.Row(
-                    [
-                        ft.Container(
-                            content=ft.Icon(ft.icons.HUB, color="#0b1020", size=18),
-                            width=32,
-                            height=32,
-                            border_radius=8,
-                            bgcolor=ACENTO,
-                            alignment=ft.alignment.center,
-                        ),
-                        ft.Text("Simulador de Autómatas", size=15, weight=ft.FontWeight.BOLD, color=TEXTO),
-                    ],
-                    spacing=10,
-                ),
-                ft.Row(
-                    [menu_grupo(t, ic, it) for t, ic, it in GRUPOS],
-                    spacing=4,
-                    wrap=True,
-                ),
-                ft.Container(expand=True),
-                pill_resumen,
-                ft.IconButton(
-                    icon=ft.icons.FOLDER_OPEN,
-                    icon_color=ACENTO,
-                    tooltip="Cargar archivo (.jff, .json, .xml, .txt)",
-                    on_click=abrir_dialogo_abrir,
-                ),
-            ],
-            spacing=12,
-            vertical_alignment=ft.CrossAxisAlignment.CENTER,
-        ),
     )
 
-    # =========================================================================
-    # ARRANQUE
-    # =========================================================================
-    area_contenido = ft.Container(
-        content=ft.Stack(list(vistas.values()), expand=True),
+    zona_contenido = ft.Container(
+        content=ft.Column(list(vistas.values()), spacing=0, expand=True),
         expand=True,
         padding=ft.padding.symmetric(horizontal=28, vertical=22),
     )
 
-    page.add(ft.Column([barra_superior, area_contenido], expand=True, spacing=0))
+    vistas["editor"].visible = True
+    resaltar_menu("editor")
+
+    page.add(ft.Column([barra_superior, zona_contenido], spacing=0, expand=True))
     actualizar_vistas_definicion()
     actualizar_vista_pda_definicion(forzar_layout=True)
-    ejecutar_conversion_gic_a_pda()
-    ir_a("gic_pda")
 
 
 if __name__ == "__main__":
-    ft.app(target=main, upload_dir="uploads")
+    ft.app(
+        target=main,
+        view=ft.AppView.WEB_BROWSER,
+        upload_dir=os.path.abspath(os.path.join(os.path.dirname(__file__), "..", "uploads")),
+        host="0.0.0.0",
+        port=8550,
+    )
