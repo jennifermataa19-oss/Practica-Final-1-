@@ -34,6 +34,12 @@ from gramatica_a_pda import (
     EJEMPLOS_GIC,
 )
 
+# --- Módulo de Máquina de Turing (Práctica 8) --------------------------------
+from maquina_turing import (
+    MaquinaTuring,
+    EJEMPLOS_MT,
+)
+
 # =============================================================================
 # PALETA
 # =============================================================================
@@ -1034,7 +1040,8 @@ def main(page: ft.Page):
     indice_recorrido_pda = 0
     indice_paso_pda = 0
     resultado_gic_actual = None
-
+    # Estado de Máquina de Turing (Práctica 8)
+    mt_actual: MaquinaTuring = EJEMPLOS_MT["anbn"][1]()
     
     # -------------------------------------------------------------------------
     # COMPONENTES: Definición y archivos
@@ -1356,10 +1363,11 @@ def main(page: ft.Page):
     panel_thompson = PanelDiagrama("AFN-λ generado")
     panel_er = PanelDiagrama("Diagrama del autómata")
 
-    # Paneles reutilizados para Autómata de Pila y Gramática -> AP
+    # Paneles reutilizados para Autómata de Pila, Gramática -> AP y Máquina de Turing
     panel_pda_def = PanelDiagrama("Diagrama del Autómata de Pila")
     panel_pda_sim = PanelDiagrama("Diagrama del Autómata de Pila (Simulación)")
     panel_gic_pda = PanelDiagrama("Diagrama del Autómata de Pila generado desde la GIC")
+    panel_mt_def = PanelDiagrama("Diagrama de la Máquina de Turing (1 cinta)")
 
     # Paneles que siempre muestran el autómata cargado (se redibujan al entrar a la vista)
     paneles_por_vista = {
@@ -1372,6 +1380,7 @@ def main(page: ft.Page):
         "pila_def": [panel_pda_def],
         "pila_sim": [panel_pda_sim],
         "gic_pda": [panel_gic_pda],
+        "mt_def": [panel_mt_def],
     }
 
     def sincronizar_paneles():
@@ -1380,6 +1389,8 @@ def main(page: ft.Page):
                 objetivo = pda_actual
             elif vista_actual == "gic_pda":
                 objetivo = resultado_gic_actual.pda if resultado_gic_actual else None
+            elif vista_actual == "mt_def":
+                objetivo = mt_actual
             else:
                 objetivo = automata_actual
             if panel.objeto is not objetivo:
@@ -1650,6 +1661,54 @@ def main(page: ft.Page):
     file_picker_guardar = ft.FilePicker(on_result=al_guardar_archivo)
     page.overlay.append(file_picker_abrir)
     page.overlay.append(file_picker_guardar)
+
+    def al_cargar_mt_jff_completado(e: ft.FilePickerUploadEvent):
+        nonlocal mt_actual
+        if e.error:
+            txt_status_mt_def.value = f":( Error al subir archivo .jff: {e.error}"
+            txt_status_mt_def.color = ROJO
+            page.update()
+            return
+        if e.progress is not None and e.progress < 1:
+            return
+
+        try:
+            ruta_servidor = resolver_ruta_archivo(e.file_name)
+            if not ruta_servidor:
+                raise FileNotFoundError(f"No se encontró '{e.file_name}' en el servidor.")
+            if not e.file_name.lower().endswith(".jff"):
+                raise ValueError("Solo se permiten archivos .jff de JFLAP para la Máquina de Turing.")
+
+            blanco_actual = (input_mt_blanco.value or "□").strip() or "□"
+            mt_actual = MaquinaTuring.cargar_desde_jff(ruta_servidor, simbolo_blanco=blanco_actual)
+            actualizar_vista_mt_definicion(forzar_layout=True)
+            txt_status_mt_def.value = f":) Máquina de Turing importada desde JFLAP: {e.file_name}"
+            txt_status_mt_def.color = VERDE
+        except Exception as err:
+            txt_status_mt_def.value = f":( Error al importar .jff: {err}"
+            txt_status_mt_def.color = ROJO
+        page.update()
+
+    def al_seleccionar_mt_jff(e: ft.FilePickerResultEvent):
+        if not e.files:
+            return
+        archivo = e.files[0]
+        upload_url = page.get_upload_url(archivo.name, 600)
+        txt_status_mt_def.value = f"⏳ Transfiriendo {archivo.name}..."
+        txt_status_mt_def.color = ACENTO
+        page.update()
+        file_picker_mt_jff.upload(
+            [ft.FilePickerUploadFile(name=archivo.name, upload_url=upload_url, method="PUT")]
+        )
+
+    file_picker_mt_jff = ft.FilePicker(
+        on_result=al_seleccionar_mt_jff,
+        on_upload=al_cargar_mt_jff_completado,
+    )
+    page.overlay.append(file_picker_mt_jff)
+
+    def abrir_dialogo_mt_jff(_=None):
+        file_picker_mt_jff.pick_files(allowed_extensions=["jff"], allow_multiple=False)
 
     def abrir_dialogo_abrir(_=None):
         file_picker_abrir.pick_files(
@@ -3021,6 +3080,156 @@ def main(page: ft.Page):
     # =========================================================================
     # VISTAS
     # =========================================================================
+
+    # =========================================================================
+    # PRÁCTICA 8 · MÁQUINA DE TURING — 2.1 DEFINICIÓN DE LA MÁQUINA
+    # =========================================================================
+    txt_status_mt_def = ft.Text("", size=14, weight=ft.FontWeight.BOLD)
+    txt_definicion_formal_mt = ft.Text("", size=13, selectable=True, font_family="Consolas")
+
+    dropdown_ejemplo_mt = ft.Dropdown(
+        label="Ejemplos precargados de MT",
+        width=280,
+        value="anbn",
+        options=[ft.dropdown.Option(key=k, text=v[0]) for k, v in EJEMPLOS_MT.items()],
+        border_radius=10,
+        border_color=BORDE,
+        focused_border_color=ACENTO,
+        filled=True,
+        bgcolor=TARJETA_2,
+        text_size=13,
+    )
+
+    input_mt_estados = campo("Estados Q (separados por coma)", width=300, value="q0, q1, q2, q3, q4")
+    input_mt_sigma = campo("Alfabeto de entrada Σ (sin blanco)", width=250, value="a, b")
+    input_mt_gamma = campo("Alfabeto de cinta Γ", width=270, value="a, b, X, Y, □")
+    input_mt_blanco = campo("Símbolo blanco (B)", width=160, value="□")
+    input_mt_inicial = campo("Estado inicial (q₀)", width=170, value="q0")
+    input_mt_finales = campo("Estados de aceptación F (coma)", width=250, value="q4")
+
+    input_mt_transicion_texto = campo(
+        "Transición: estado_actual, símbolo_cinta > estado_siguiente, símbolo_escribir, dirección (L o R)",
+        width=620,
+        hint_text="Ejemplo: q0, a > q1, X, R",
+    )
+
+    tabla_transiciones_mt = estilo_tabla(
+        ft.DataTable(
+            columns=[
+                ft.DataColumn(ft.Text("Estado actual")),
+                ft.DataColumn(ft.Text("Lee (cinta)")),
+                ft.DataColumn(ft.Text("Estado siguiente")),
+                ft.DataColumn(ft.Text("Escribe")),
+                ft.DataColumn(ft.Text("Dirección")),
+                ft.DataColumn(ft.Text("Formato completo")),
+                ft.DataColumn(ft.Text("Acción")),
+            ],
+            rows=[],
+        )
+    )
+
+    def _parsear_lista_coma(texto: str) -> list[str]:
+        return [item.strip() for item in (texto or "").split(",") if item.strip()]
+
+    def actualizar_vista_mt_definicion(forzar_layout=False):
+        input_mt_estados.value = ", ".join(sorted(mt_actual.estados, key=clave_estado))
+        input_mt_sigma.value = ", ".join(sorted(mt_actual.alfabeto_entrada))
+        input_mt_gamma.value = ", ".join(sorted(mt_actual.alfabeto_cinta))
+        input_mt_blanco.value = mt_actual.simbolo_blanco
+        input_mt_inicial.value = mt_actual.estado_inicial
+        input_mt_finales.value = ", ".join(sorted(mt_actual.estados_aceptacion, key=clave_estado))
+
+        txt_definicion_formal_mt.value = mt_actual.resumen_formal()
+
+        filas = []
+        for idx, t in enumerate(mt_actual.lista_transiciones):
+            filas.append(
+                ft.DataRow(
+                    cells=[
+                        ft.DataCell(ft.Text(t.estado_actual, weight=ft.FontWeight.BOLD)),
+                        ft.DataCell(ft.Text(t.simbolo_cinta, font_family="Consolas", color=AMBAR)),
+                        ft.DataCell(ft.Text(t.estado_siguiente, weight=ft.FontWeight.BOLD)),
+                        ft.DataCell(ft.Text(t.simbolo_escribir, font_family="Consolas", color=VERDE)),
+                        ft.DataCell(ft.Text(t.direccion_movimiento, weight=ft.FontWeight.BOLD, color=MORADO)),
+                        ft.DataCell(ft.Text(str(t), font_family="Consolas", color=ACENTO)),
+                        ft.DataCell(
+                            ft.IconButton(
+                                icon=ft.icons.DELETE_OUTLINE,
+                                icon_size=18,
+                                icon_color=ROJO,
+                                tooltip="Eliminar transición",
+                                on_click=lambda _, i=idx: eliminar_transicion_mt_click(i),
+                            )
+                        ),
+                    ]
+                )
+            )
+        tabla_transiciones_mt.rows = filas
+        panel_mt_def.mostrar(mt_actual, forzar_layout=forzar_layout)
+
+    def cargar_ejemplo_mt_click(_=None):
+        nonlocal mt_actual
+        clave = dropdown_ejemplo_mt.value or "anbn"
+        nombre, factory = EJEMPLOS_MT[clave]
+        mt_actual = factory()
+        actualizar_vista_mt_definicion(forzar_layout=True)
+        txt_status_mt_def.value = f":) Ejemplo cargado: {nombre}"
+        txt_status_mt_def.color = VERDE
+        page.update()
+
+    def limpiar_mt_click(_=None):
+        nonlocal mt_actual
+        mt_actual = MaquinaTuring()
+        input_mt_estados.value = "q0, q1"
+        input_mt_sigma.value = "a, b"
+        input_mt_gamma.value = "a, b, □"
+        input_mt_blanco.value = "□"
+        input_mt_inicial.value = "q0"
+        input_mt_finales.value = "q1"
+        tabla_transiciones_mt.rows = []
+        txt_definicion_formal_mt.value = "Define los conjuntos arriba y presiona 'Guardar definición'."
+        panel_mt_def.limpiar()
+        txt_status_mt_def.value = "Lienzo de Máquina de Turing limpio."
+        txt_status_mt_def.color = ACENTO
+        page.update()
+
+    def guardar_definicion_mt_click(_=None):
+        try:
+            mt_actual.configurar_conjuntos(
+                estados=_parsear_lista_coma(input_mt_estados.value),
+                alfabeto_entrada=_parsear_lista_coma(input_mt_sigma.value),
+                alfabeto_cinta=_parsear_lista_coma(input_mt_gamma.value),
+                simbolo_blanco=(input_mt_blanco.value or "□").strip(),
+                estado_inicial=(input_mt_inicial.value or "").strip(),
+                estados_aceptacion=_parsear_lista_coma(input_mt_finales.value),
+            )
+            actualizar_vista_mt_definicion()
+            txt_status_mt_def.value = ":) Definición formal de la Máquina de Turing validada y guardada."
+            txt_status_mt_def.color = VERDE
+        except Exception as err:
+            txt_status_mt_def.value = f":( Error de validación: {err}"
+            txt_status_mt_def.color = ROJO
+        page.update()
+
+    def agregar_transicion_mt_click(_=None):
+        try:
+            nueva = mt_actual.agregar_transicion_desde_texto(input_mt_transicion_texto.value or "")
+            input_mt_transicion_texto.value = ""
+            actualizar_vista_mt_definicion()
+            txt_status_mt_def.value = f":) Transición agregada: {nueva}"
+            txt_status_mt_def.color = VERDE
+        except Exception as err:
+            txt_status_mt_def.value = f":( {err}"
+            txt_status_mt_def.color = ROJO
+        page.update()
+
+    def eliminar_transicion_mt_click(indice: int):
+        mt_actual.eliminar_transicion(indice)
+        actualizar_vista_mt_definicion()
+        txt_status_mt_def.value = "Transición eliminada."
+        txt_status_mt_def.color = TENUE
+        page.update()
+
     def construir_vista(controles):
         return ft.Column(controles, spacing=18, scroll=ft.ScrollMode.AUTO, expand=True, visible=False)
 
@@ -3660,6 +3869,84 @@ def main(page: ft.Page):
                 panel_gic_pda.card,
             ]
         ),
+        # ---------------------------------------- P8 · 2.1 Definición Máquina de Turing
+        "mt_def": construir_vista(
+            [
+                encabezado_vista(
+                    "Máquina de Turing (1 cinta) — 2.1 Definición de la máquina",
+                    "Define los conjuntos formales M = (Q, Σ, Γ, δ, q₀, B, F), captura transiciones deterministas o importa archivos .jff de JFLAP.",
+                ),
+                tarjeta(
+                    [
+                        fila_botones(
+                            dropdown_ejemplo_mt,
+                            boton_secundario(
+                                "Cargar ejemplo",
+                                ft.icons.AUTO_AWESOME,
+                                on_click=cargar_ejemplo_mt_click,
+                            ),
+                            boton_primario(
+                                "Importar desde JFLAP (.jff)",
+                                ft.icons.UPLOAD_FILE,
+                                on_click=abrir_dialogo_mt_jff,
+                            ),
+                            boton_secundario(
+                                "Nueva MT vacía",
+                                ft.icons.CLEAR_ALL,
+                                on_click=limpiar_mt_click,
+                            ),
+                        ),
+                        nota(
+                            "Restricciones verificadas: el símbolo blanco (B) no puede pertenecer al alfabeto de entrada Σ, "
+                            "todo símbolo de transición debe pertenecer a Γ, la dirección solo puede ser L o R, y no se permiten transiciones duplicadas para (estado, símbolo)."
+                        ),
+                        fila_botones(
+                            input_mt_estados,
+                            input_mt_sigma,
+                            input_mt_gamma,
+                        ),
+                        fila_botones(
+                            input_mt_blanco,
+                            input_mt_inicial,
+                            input_mt_finales,
+                            boton_primario(
+                                "Guardar definición",
+                                ft.icons.CHECK_CIRCLE_OUTLINE,
+                                on_click=guardar_definicion_mt_click,
+                            ),
+                        ),
+                        txt_status_mt_def,
+                    ],
+                    "Conjuntos formales e importación .jff",
+                    icono=ft.icons.TUNE,
+                ),
+                pareja(
+                    tarjeta(
+                        [caja_codigo(txt_definicion_formal_mt)],
+                        "Tupla formal M = (Q, Σ, Γ, δ, q₀, B, F)",
+                        icono=ft.icons.FUNCTIONS,
+                        col={"xs": 12, "lg": 5},
+                    ),
+                    ft.Container(panel_mt_def.card, col={"xs": 12, "lg": 7}),
+                ),
+                tarjeta(
+                    [
+                        fila_botones(
+                            input_mt_transicion_texto,
+                            boton_primario(
+                                "Agregar transición",
+                                ft.icons.ADD,
+                                on_click=agregar_transicion_mt_click,
+                            ),
+                        ),
+                        con_scroll_horizontal(tabla_transiciones_mt),
+                    ],
+                    "Captura de transiciones δ(q, X) = (p, Y, D)",
+                    "Formato obligatorio: estado_actual, símbolo_cinta > estado_siguiente, símbolo_escribir, dirección (L o R)",
+                    icono=ft.icons.TABLE_CHART,
+                ),
+            ]
+        ),
     }
     
     # =========================================================================
@@ -3720,6 +4007,12 @@ def main(page: ft.Page):
             "Gramática (GIC)",
             [
                 ("GIC → Autómata de pila (2.1)", ft.icons.TRANSFORM, "gic_pda"),
+            ],
+        ),
+        (
+            "Máquina de Turing",
+            [
+                ("Definición de la máquina (2.1)", ft.icons.MEMORY, "mt_def"),
             ],
         ),
         ("Herramientas", [("Operaciones avanzadas", ft.icons.CALCULATE, "operaciones")]),
@@ -3829,7 +4122,7 @@ def main(page: ft.Page):
     page.add(ft.Column([barra_superior, zona_contenido], spacing=0, expand=True))
     actualizar_vistas_definicion()
     actualizar_vista_pda_definicion(forzar_layout=True)
-
+    actualizar_vista_mt_definicion(forzar_layout=True)
 
 if __name__ == "__main__":
     ft.app(
