@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import re
 import xml.etree.ElementTree as ET
 
 
@@ -57,9 +56,6 @@ class MaquinaTuring:
     lista_transiciones: list[TransicionMT] = field(default_factory=list)
     transiciones: dict[tuple[str, str], set[str]] = field(default_factory=dict)
 
-    # -------------------------------------------------------------------------
-    # Propiedades de compatibilidad con PanelDiagrama en app.py
-    # -------------------------------------------------------------------------
     @property
     def alfabeto(self) -> set[str]:
         return set(self.alfabeto_cinta)
@@ -68,7 +64,6 @@ class MaquinaTuring:
     # Validaciones formales del punto 2.1
     # -------------------------------------------------------------------------
     def validar_definicion(self) -> None:
-        """Valida las restricciones formales de la Máquina de Turing."""
         if not self.simbolo_blanco or len(self.simbolo_blanco) != 1:
             raise ValueError("El símbolo blanco debe ser exactamente un carácter (ej. □, _, B).")
 
@@ -104,7 +99,6 @@ class MaquinaTuring:
         estado_inicial: str,
         estados_aceptacion: set[str] | list[str],
     ) -> None:
-        """Define Q, Σ, Γ, B, q0 y F verificando todas las restricciones del enunciado."""
         blanco = (simbolo_blanco or "□").strip()
         if len(blanco) != 1:
             raise ValueError("El símbolo blanco debe ser un único carácter (ej. □, _ o B).")
@@ -126,14 +120,12 @@ class MaquinaTuring:
                 f"El símbolo blanco '{blanco}' no puede pertenecer al alfabeto de entrada Σ."
             )
 
-        # Garantizamos que Σ ∪ {B} ⊆ Γ
         gamma_completo = set(gamma_set) | set(sigma_set) | {blanco}
 
         for s in sigma_set | gamma_completo:
             if len(s) != 1:
                 raise ValueError(f"Los símbolos de cinta y entrada deben ser de 1 carácter ('{s}').")
 
-        # Si ya había transiciones cargadas, verificar que sigan siendo válidas bajo la nueva definición
         for t in self.lista_transiciones:
             if t.estado_actual not in q_set or t.estado_siguiente not in q_set:
                 raise ValueError(
@@ -159,12 +151,6 @@ class MaquinaTuring:
     def parsear_linea_transicion(
         linea: str, simbolo_blanco: str = "□"
     ) -> TransicionMT:
-        """
-        Parsea el formato exacto:
-            estado_actual, simbolo_cinta > estado_siguiente, simbolo_escribir, direccion_movimiento
-        Ejemplo:
-            q0, a > q1, X, R
-        """
         texto = (linea or "").strip()
         if not texto:
             raise ValueError("La transición está vacía.")
@@ -218,7 +204,6 @@ class MaquinaTuring:
         simbolo_escribir: str,
         direccion_movimiento: str,
     ) -> TransicionMT:
-        """Agrega una transición validando Q, Γ, dirección L/R y determinismo."""
         est_act = (estado_actual or "").strip()
         est_sig = (estado_siguiente or "").strip()
         simb_lee = normalizar_simbolo_mt(simbolo_cinta, self.simbolo_blanco)
@@ -244,7 +229,6 @@ class MaquinaTuring:
                 f"Dirección inválida '{direccion_movimiento}'. Solo se permite 'L' (izquierda) o 'R' (derecha)."
             )
 
-        # Determinismo: no puede haber dos transiciones para (estado_actual, simbolo_cinta)
         for t in self.lista_transiciones:
             if t.estado_actual == est_act and t.simbolo_cinta == simb_lee:
                 raise ValueError(
@@ -263,7 +247,6 @@ class MaquinaTuring:
         return nueva
 
     def agregar_transicion_desde_texto(self, linea: str) -> TransicionMT:
-        """Captura una transición en el formato 'q0, a > q1, X, R' y la valida."""
         t = self.parsear_linea_transicion(linea, self.simbolo_blanco)
         return self.agregar_transicion(
             estado_actual=t.estado_actual,
@@ -278,6 +261,12 @@ class MaquinaTuring:
             self.lista_transiciones.pop(indice)
             self._reconstruir_mapa_diagrama()
 
+    def buscar_transicion(self, estado: str, simbolo: str) -> TransicionMT | None:
+        for t in self.lista_transiciones:
+            if t.estado_actual == estado and t.simbolo_cinta == simbolo:
+                return t
+        return None
+
     def _reconstruir_mapa_diagrama(self) -> None:
         mapa: dict[tuple[str, str], set[str]] = {}
         for t in self.lista_transiciones:
@@ -290,9 +279,6 @@ class MaquinaTuring:
     # -------------------------------------------------------------------------
     @classmethod
     def cargar_desde_jff(cls, ruta_archivo: str, simbolo_blanco: str = "□") -> MaquinaTuring:
-        """
-        Importa una Máquina de Turing de una cinta desde un archivo .jff de JFLAP (<type>turing</type>).
-        """
         tree = ET.parse(ruta_archivo)
         root = tree.getroot()
 
@@ -304,7 +290,6 @@ class MaquinaTuring:
                     f"El archivo .jff es de tipo '{tipo}', no una Máquina de Turing de una cinta ('turing')."
                 )
 
-        # JFLAP puede guardar estados dentro de <automaton> o <structure> directamente
         contenedor = root.find("automaton")
         if contenedor is None:
             contenedor = root
@@ -361,7 +346,6 @@ class MaquinaTuring:
             origen = id_a_nombre[id_origen]
             destino = id_a_nombre[id_destino]
 
-            # En JFLAP, <read/> o <write/> vacío representa el símbolo blanco (□)
             lee_txt = (read_el.text if read_el is not None and read_el.text is not None else "").strip()
             esc_txt = (write_el.text if write_el is not None and write_el.text is not None else "").strip()
             mov_txt = (move_el.text or "").strip().upper()
@@ -385,8 +369,6 @@ class MaquinaTuring:
         alfabeto_entrada = {
             s for s in simbolos_usados if s != simbolo_blanco and not s.isupper()
         }
-        # Si todos los símbolos no blancos son mayúsculas o símbolos especiales (ej. 0, 1, A, B),
-        # tomamos por defecto los no blancos que no sean marcadores auxiliares o todos los != blanco.
         if not alfabeto_entrada:
             alfabeto_entrada = {s for s in simbolos_usados if s != simbolo_blanco}
 
@@ -404,9 +386,6 @@ class MaquinaTuring:
 
         return mt
 
-    # -------------------------------------------------------------------------
-    # Exportación a texto de definición formal
-    # -------------------------------------------------------------------------
     def resumen_formal(self) -> str:
         fmt = lambda c: "{" + ", ".join(sorted(c)) + "}" if c else "∅"
         return (
@@ -418,6 +397,224 @@ class MaquinaTuring:
             f"• B  = {self.simbolo_blanco}\n"
             f"• F  = {fmt(self.estados_aceptacion)}\n"
             f"• |δ| = {len(self.lista_transiciones)} transiciones"
+        )
+
+
+# =============================================================================
+# PUNTO 2.2 · SIMULADOR GRÁFICO CON CINTA INFINITA Y LÍMITE DE PASOS
+# =============================================================================
+@dataclass(frozen=True)
+class PasoSimulacionMT:
+    """Instantánea completa de una configuración de la Máquina de Turing."""
+
+    paso: int
+    estado: str
+    cinta: tuple[str, ...]               # Ventana dinámica de celdas visibles (crece hacia ambos lados)
+    indice_inicio_cinta: int             # Índice real de cinta[0]
+    posicion_cabezal: int                # Índice real donde está parada la cabeza
+    simbolo_bajo_cabezal: str
+    transicion_aplicada: TransicionMT | None  # Transición que llevó a este paso
+    operacion_texto: str                 # Descripción legible de lo ocurrido
+    descripcion_instantanea: str         # Notación formal: u q v
+    arista_activa: tuple[str, str] | None
+
+
+@dataclass
+class ResultadoSimulacionMT:
+    """Resultado global de ejecutar la Máquina de Turing sobre una cadena."""
+
+    cadena_entrada: str
+    estado_resultado: str                # "ACEPTADA" | "RECHAZADA" | "INCONCLUSO"
+    mensaje_final: str
+    pasos: list[PasoSimulacionMT]
+    limite_pasos: int
+    pasos_ejecutados: int
+
+
+class SimuladorMT:
+    """Ejecuta una Máquina de Turing paso a paso con cinta infinita hacia ambos lados."""
+
+    @staticmethod
+    def _formatear_di(
+        cinta_map: dict[int, str],
+        pos_cabezal: int,
+        estado: str,
+        blanco: str,
+    ) -> str:
+        """
+        Construye la Descripción Instantánea (ID): u q v
+        donde `u` es el contenido no blanco a la izquierda del cabezal,
+        `q` es el estado actual, y `v` empieza con el símbolo bajo el cabezal.
+        """
+        claves_no_blancas = [idx for idx, val in cinta_map.items() if val != blanco]
+        min_idx = min(claves_no_blancas + [pos_cabezal])
+        max_idx = max(claves_no_blancas + [pos_cabezal])
+
+        izq = "".join(cinta_map.get(i, blanco) for i in range(min_idx, pos_cabezal))
+        der = "".join(cinta_map.get(i, blanco) for i in range(pos_cabezal, max_idx + 1))
+        return f"{izq}[{estado}]{der}"
+
+    @staticmethod
+    def _construir_ventana_cinta(
+        cinta_map: dict[int, str],
+        pos_cabezal: int,
+        blanco: str,
+        margen_extra: int = 1,
+    ) -> tuple[tuple[str, ...], int]:
+        """
+        Devuelve la secuencia contigua de celdas desde el extremo izquierdo visitado/no blanco
+        hasta el extremo derecho visitado/no blanco, creciendo automáticamente hacia ambos lados
+        conforme la cabeza alcanza celdas en blanco.
+        """
+        indices_relevantes = list(cinta_map.keys()) + [pos_cabezal]
+        min_idx = min(indices_relevantes) - margen_extra
+        max_idx = max(indices_relevantes) + margen_extra
+        celdas = tuple(cinta_map.get(i, blanco) for i in range(min_idx, max_idx + 1))
+        return celdas, min_idx
+
+    @classmethod
+    def simular(
+        cls,
+        mt: MaquinaTuring,
+        cadena: str,
+        limite_pasos: int = 200,
+    ) -> ResultadoSimulacionMT:
+        if not mt.estados or not mt.estado_inicial:
+            raise ValueError("La Máquina de Turing no tiene estados o estado inicial definido.")
+
+        if limite_pasos < 1:
+            raise ValueError("El límite de pasos debe ser un entero mayor o igual a 1.")
+
+        mt.validar_definicion()
+
+        cadena_limpia = (cadena or "").strip()
+        for ch in cadena_limpia:
+            if ch not in mt.alfabeto_entrada:
+                raise ValueError(
+                    f"El símbolo '{ch}' de la cadena no pertenece al alfabeto de entrada Σ = {sorted(mt.alfabeto_entrada)}."
+                )
+
+        blanco = mt.simbolo_blanco
+        cinta_map: dict[int, str] = {}
+        if cadena_limpia:
+            for idx, ch in enumerate(cadena_limpia):
+                cinta_map[idx] = ch
+        else:
+            cinta_map[0] = blanco
+
+        estado_actual = mt.estado_inicial
+        pos_cabezal = 0
+
+        celdas_0, ini_0 = cls._construir_ventana_cinta(cinta_map, pos_cabezal, blanco)
+        simb_0 = cinta_map.get(pos_cabezal, blanco)
+        pasos: list[PasoSimulacionMT] = [
+            PasoSimulacionMT(
+                paso=0,
+                estado=estado_actual,
+                cinta=celdas_0,
+                indice_inicio_cinta=ini_0,
+                posicion_cabezal=pos_cabezal,
+                simbolo_bajo_cabezal=simb_0,
+                transicion_aplicada=None,
+                operacion_texto="Configuración inicial (cabeza en celda 0)",
+                descripcion_instantanea=cls._formatear_di(cinta_map, pos_cabezal, estado_actual, blanco),
+                arista_activa=None,
+            )
+        ]
+
+        pasos_ejecutados = 0
+        while pasos_ejecutados < limite_pasos:
+            # Si ya estamos en estado de aceptación, la MT se detiene aceptando
+            if estado_actual in mt.estados_aceptacion:
+                return ResultadoSimulacionMT(
+                    cadena_entrada=cadena_limpia,
+                    estado_resultado="ACEPTADA",
+                    mensaje_final=(
+                        f"¡CADENA ACEPTADA! ('{cadena_limpia or blanco}') — "
+                        f"La máquina se detuvo en el estado de aceptación '{estado_actual}' tras {pasos_ejecutados} paso(s)."
+                    ),
+                    pasos=pasos,
+                    limite_pasos=limite_pasos,
+                    pasos_ejecutados=pasos_ejecutados,
+                )
+
+            simbolo_actual = cinta_map.get(pos_cabezal, blanco)
+            trans = mt.buscar_transicion(estado_actual, simbolo_actual)
+
+            # Sin transición definida fuera de F -> parada por rechazo
+            if trans is None:
+                return ResultadoSimulacionMT(
+                    cadena_entrada=cadena_limpia,
+                    estado_resultado="RECHAZADA",
+                    mensaje_final=(
+                        f"CADENA RECHAZADA ('{cadena_limpia or blanco}') — "
+                        f"Sin transición definida δ({estado_actual}, {simbolo_actual}) en el paso {pasos_ejecutados}."
+                    ),
+                    pasos=pasos,
+                    limite_pasos=limite_pasos,
+                    pasos_ejecutados=pasos_ejecutados,
+                )
+
+            # Aplicar transición: escribir, mover cabezal y cambiar estado
+            cinta_map[pos_cabezal] = trans.simbolo_escribir
+            pos_cabezal += -1 if trans.direccion_movimiento == "L" else 1
+            # Materializamos la nueva celda si aún no había sido visitada (expansión hacia ambos lados)
+            if pos_cabezal not in cinta_map:
+                cinta_map[pos_cabezal] = blanco
+
+            estado_anterior = estado_actual
+            estado_actual = trans.estado_siguiente
+            pasos_ejecutados += 1
+
+            celdas_k, ini_k = cls._construir_ventana_cinta(cinta_map, pos_cabezal, blanco)
+            simb_k = cinta_map.get(pos_cabezal, blanco)
+            dir_legible = "Izquierda (L)" if trans.direccion_movimiento == "L" else "Derecha (R)"
+
+            pasos.append(
+                PasoSimulacionMT(
+                    paso=pasos_ejecutados,
+                    estado=estado_actual,
+                    cinta=celdas_k,
+                    indice_inicio_cinta=ini_k,
+                    posicion_cabezal=pos_cabezal,
+                    simbolo_bajo_cabezal=simb_k,
+                    transicion_aplicada=trans,
+                    operacion_texto=(
+                        f"Leyó '{trans.simbolo_cinta}', escribió '{trans.simbolo_escribir}', "
+                        f"movió {dir_legible} → {estado_actual}"
+                    ),
+                    descripcion_instantanea=cls._formatear_di(
+                        cinta_map, pos_cabezal, estado_actual, blanco
+                    ),
+                    arista_activa=(estado_anterior, estado_actual),
+                )
+            )
+
+        # Verificamos si justo en el último paso permitido alcanzó un estado de aceptación
+        if estado_actual in mt.estados_aceptacion:
+            return ResultadoSimulacionMT(
+                cadena_entrada=cadena_limpia,
+                estado_resultado="ACEPTADA",
+                mensaje_final=(
+                    f"¡CADENA ACEPTADA! ('{cadena_limpia or blanco}') — "
+                    f"Alcanzó el estado de aceptación '{estado_actual}' en el paso {pasos_ejecutados}."
+                ),
+                pasos=pasos,
+                limite_pasos=limite_pasos,
+                pasos_ejecutados=pasos_ejecutados,
+            )
+
+        # Si se alcanzó el límite sin detenerse -> INCONCLUSO (no rechazo)
+        return ResultadoSimulacionMT(
+            cadena_entrada=cadena_limpia,
+            estado_resultado="INCONCLUSO",
+            mensaje_final=(
+                f"RESULTADO INCONCLUSO ('{cadena_limpia or blanco}') — "
+                f"Se alcanzó el límite configurado de {limite_pasos} pasos sin que la máquina se detuviera (posible ciclo infinito)."
+            ),
+            pasos=pasos,
+            limite_pasos=limite_pasos,
+            pasos_ejecutados=pasos_ejecutados,
         )
 
 
@@ -469,7 +666,24 @@ def _ejemplo_complemento_binario() -> MaquinaTuring:
     return mt
 
 
+def _ejemplo_bucle_infinito() -> MaquinaTuring:
+    """MT de prueba que entra en ciclo infinito para demostrar el límite de pasos (INCONCLUSO)."""
+    mt = MaquinaTuring()
+    mt.configurar_conjuntos(
+        estados={"q0", "q1", "qf"},
+        alfabeto_entrada={"a"},
+        alfabeto_cinta={"a", "□"},
+        simbolo_blanco="□",
+        estado_inicial="q0",
+        estados_aceptacion={"qf"},
+    )
+    mt.agregar_transicion_desde_texto("q0, a > q1, a, R")
+    mt.agregar_transicion_desde_texto("q1, □ > q0, □, L")
+    return mt
+
+
 EJEMPLOS_MT = {
     "anbn": ("Lenguaje aⁿbⁿ (n ≥ 1)", _ejemplo_anbn),
     "comp_bin": ("Complemento binario (0 ↔ 1)", _ejemplo_complemento_binario),
+    "bucle": ("Prueba de no detención (ciclo infinito)", _ejemplo_bucle_infinito),
 }

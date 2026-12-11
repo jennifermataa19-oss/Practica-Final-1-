@@ -37,6 +37,7 @@ from gramatica_a_pda import (
 # --- Módulo de Máquina de Turing (Práctica 8) --------------------------------
 from maquina_turing import (
     MaquinaTuring,
+    SimuladorMT,
     EJEMPLOS_MT,
 )
 
@@ -1042,7 +1043,8 @@ def main(page: ft.Page):
     resultado_gic_actual = None
     # Estado de Máquina de Turing (Práctica 8)
     mt_actual: MaquinaTuring = EJEMPLOS_MT["anbn"][1]()
-    
+    resultado_sim_mt = None
+    indice_paso_mt = 0
     # -------------------------------------------------------------------------
     # COMPONENTES: Definición y archivos
     # -------------------------------------------------------------------------
@@ -1370,6 +1372,9 @@ def main(page: ft.Page):
     panel_mt_def = PanelDiagrama("Diagrama de la Máquina de Turing (1 cinta)")
 
     # Paneles que siempre muestran el autómata cargado (se redibujan al entrar a la vista)
+    panel_mt_def = PanelDiagrama("Diagrama de la Máquina de Turing (1 cinta)")
+    panel_mt_sim = PanelDiagrama("Diagrama de la Máquina de Turing (Simulación)")
+
     paneles_por_vista = {
         "editor": [panel_def],
         "simulacion": [panel_sim],
@@ -1381,6 +1386,7 @@ def main(page: ft.Page):
         "pila_sim": [panel_pda_sim],
         "gic_pda": [panel_gic_pda],
         "mt_def": [panel_mt_def],
+        "mt_sim": [panel_mt_sim],
     }
 
     def sincronizar_paneles():
@@ -1389,13 +1395,12 @@ def main(page: ft.Page):
                 objetivo = pda_actual
             elif vista_actual == "gic_pda":
                 objetivo = resultado_gic_actual.pda if resultado_gic_actual else None
-            elif vista_actual == "mt_def":
+            elif vista_actual in ("mt_def", "mt_sim"):
                 objetivo = mt_actual
             else:
                 objetivo = automata_actual
             if panel.objeto is not objetivo:
                 panel.mostrar(objetivo)
-
     # =========================================================================
     # ACTUALIZACIÓN DE VISTAS
     # =========================================================================
@@ -1681,6 +1686,7 @@ def main(page: ft.Page):
 
             blanco_actual = (input_mt_blanco.value or "□").strip() or "□"
             mt_actual = MaquinaTuring.cargar_desde_jff(ruta_servidor, simbolo_blanco=blanco_actual)
+            _limpiar_sim_mt()
             actualizar_vista_mt_definicion(forzar_layout=True)
             txt_status_mt_def.value = f":) Máquina de Turing importada desde JFLAP: {e.file_name}"
             txt_status_mt_def.color = VERDE
@@ -3077,9 +3083,6 @@ def main(page: ft.Page):
         ir_a("pila_sim")
 
     btn_cargar_gic_en_simulador.on_click = enviar_pda_de_gic_a_simulador
-    # =========================================================================
-    # VISTAS
-    # =========================================================================
 
     # =========================================================================
     # PRÁCTICA 8 · MÁQUINA DE TURING — 2.1 DEFINICIÓN DE LA MÁQUINA
@@ -3172,6 +3175,7 @@ def main(page: ft.Page):
         clave = dropdown_ejemplo_mt.value or "anbn"
         nombre, factory = EJEMPLOS_MT[clave]
         mt_actual = factory()
+        _limpiar_sim_mt()
         actualizar_vista_mt_definicion(forzar_layout=True)
         txt_status_mt_def.value = f":) Ejemplo cargado: {nombre}"
         txt_status_mt_def.color = VERDE
@@ -3180,6 +3184,7 @@ def main(page: ft.Page):
     def limpiar_mt_click(_=None):
         nonlocal mt_actual
         mt_actual = MaquinaTuring()
+        _limpiar_sim_mt()
         input_mt_estados.value = "q0, q1"
         input_mt_sigma.value = "a, b"
         input_mt_gamma.value = "a, b, □"
@@ -3203,6 +3208,7 @@ def main(page: ft.Page):
                 estado_inicial=(input_mt_inicial.value or "").strip(),
                 estados_aceptacion=_parsear_lista_coma(input_mt_finales.value),
             )
+            _limpiar_sim_mt()
             actualizar_vista_mt_definicion()
             txt_status_mt_def.value = ":) Definición formal de la Máquina de Turing validada y guardada."
             txt_status_mt_def.color = VERDE
@@ -3214,6 +3220,7 @@ def main(page: ft.Page):
     def agregar_transicion_mt_click(_=None):
         try:
             nueva = mt_actual.agregar_transicion_desde_texto(input_mt_transicion_texto.value or "")
+            _limpiar_sim_mt()
             input_mt_transicion_texto.value = ""
             actualizar_vista_mt_definicion()
             txt_status_mt_def.value = f":) Transición agregada: {nueva}"
@@ -3225,10 +3232,260 @@ def main(page: ft.Page):
 
     def eliminar_transicion_mt_click(indice: int):
         mt_actual.eliminar_transicion(indice)
+        _limpiar_sim_mt()
         actualizar_vista_mt_definicion()
         txt_status_mt_def.value = "Transición eliminada."
         txt_status_mt_def.color = TENUE
         page.update()
+    # --- Controles y lógica de 2.2 Simulación gráfica de Máquina de Turing ---
+    input_cadena_mt = campo("Cadena de entrada para MT (vacío = blanco)", width=310, value="aabb")
+    input_limite_pasos_mt = campo("Límite máximo de pasos", width=190, value="200")
+
+    txt_info_paso_mt = ft.Text("", size=13, color=TENUE, font_family="Consolas")
+    txt_resultado_sim_mt = ft.Text("", size=16, weight=ft.FontWeight.BOLD)
+    row_operacion_mt_inspect = ft.Row(wrap=True, spacing=10, run_spacing=10)
+    row_cinta_visual_mt = ft.Row(wrap=False, spacing=4, scroll=ft.ScrollMode.AUTO)
+
+    btn_mt_anterior = boton_secundario("Anterior", ft.icons.SKIP_PREVIOUS, disabled=True)
+    btn_mt_siguiente = boton_primario("Siguiente", ft.icons.SKIP_NEXT, disabled=True)
+    btn_mt_corrido = boton_primario("Ejecutar de corrido", ft.icons.FAST_FORWARD, disabled=True)
+    btn_mt_reiniciar = boton_secundario("Reiniciar", ft.icons.REPLAY, disabled=True)
+
+    tabla_di_mt = estilo_tabla(
+        ft.DataTable(
+            columns=[
+                ft.DataColumn(ft.Text("Paso")),
+                ft.DataColumn(ft.Text("Estado")),
+                ft.DataColumn(ft.Text("Descripción Instantánea (u [q] v)")),
+                ft.DataColumn(ft.Text("Transición / Operación realizada")),
+            ],
+            rows=[],
+        )
+    )
+
+    def _limpiar_sim_mt():
+        nonlocal resultado_sim_mt, indice_paso_mt
+        resultado_sim_mt = None
+        indice_paso_mt = 0
+        txt_info_paso_mt.value = ""
+        txt_resultado_sim_mt.value = ""
+        row_operacion_mt_inspect.controls.clear()
+        row_cinta_visual_mt.controls.clear()
+        tabla_di_mt.rows = []
+        btn_mt_anterior.disabled = True
+        btn_mt_siguiente.disabled = True
+        btn_mt_corrido.disabled = True
+        btn_mt_reiniciar.disabled = True
+        panel_mt_sim.resaltar()
+
+    def _renderizar_cinta_mt(paso_obj):
+        celdas = []
+        inicio = paso_obj.indice_inicio_cinta
+        pos_cab = paso_obj.posicion_cabezal
+
+        celdas.append(
+            ft.Container(
+                content=ft.Text("… □", size=14, color=TENUE, font_family="Consolas"),
+                padding=ft.padding.symmetric(horizontal=10, vertical=16),
+            )
+        )
+
+        for offset, simbolo in enumerate(paso_obj.cinta):
+            idx_real = inicio + offset
+            es_cabezal = idx_real == pos_cab
+            borde_col = AMBAR if es_cabezal else BORDE
+            fondo_col = mezclar(AMBAR, TARJETA, 0.25) if es_cabezal else TARJETA_2
+
+            celdas.append(
+                ft.Container(
+                    content=ft.Column(
+                        [
+                            ft.Text(
+                                "▼ CABEZA" if es_cabezal else f"[{idx_real}]",
+                                size=10,
+                                weight=ft.FontWeight.BOLD if es_cabezal else ft.FontWeight.NORMAL,
+                                color=AMBAR if es_cabezal else TENUE,
+                                font_family="Consolas",
+                            ),
+                            ft.Text(
+                                simbolo,
+                                size=18,
+                                weight=ft.FontWeight.BOLD,
+                                color=TEXTO,
+                                font_family="Consolas",
+                            ),
+                        ],
+                        horizontal_alignment=ft.CrossAxisAlignment.CENTER,
+                        spacing=4,
+                    ),
+                    width=64,
+                    padding=ft.padding.symmetric(vertical=8, horizontal=4),
+                    border_radius=10,
+                    bgcolor=fondo_col,
+                    border=ft.border.all(2.5 if es_cabezal else 1, borde_col),
+                )
+            )
+
+        celdas.append(
+            ft.Container(
+                content=ft.Text("□ …", size=14, color=TENUE, font_family="Consolas"),
+                padding=ft.padding.symmetric(horizontal=10, vertical=16),
+            )
+        )
+        row_cinta_visual_mt.controls = celdas
+
+    def _seleccionar_paso_mt(nuevo_idx: int):
+        nonlocal indice_paso_mt
+        if not resultado_sim_mt:
+            return
+        if 0 <= nuevo_idx < len(resultado_sim_mt.pasos):
+            indice_paso_mt = nuevo_idx
+            actualizar_vista_paso_mt()
+
+    def actualizar_vista_paso_mt():
+        if not resultado_sim_mt:
+            return
+
+        total_pasos = len(resultado_sim_mt.pasos) - 1
+        paso = resultado_sim_mt.pasos[indice_paso_mt]
+        es_ultimo = indice_paso_mt == total_pasos
+
+        btn_mt_anterior.disabled = indice_paso_mt <= 0
+        btn_mt_siguiente.disabled = indice_paso_mt >= total_pasos
+        btn_mt_corrido.disabled = indice_paso_mt >= total_pasos
+        btn_mt_reiniciar.disabled = False
+
+        txt_info_paso_mt.value = (
+            f"Paso {indice_paso_mt} de {total_pasos}  |  "
+            f"Estado: {paso.estado}  |  "
+            f"Posición de cabeza: celda {paso.posicion_cabezal} (leyendo '{paso.simbolo_bajo_cabezal}')"
+        )
+
+        if es_ultimo:
+            txt_resultado_sim_mt.value = resultado_sim_mt.mensaje_final
+            if resultado_sim_mt.estado_resultado == "ACEPTADA":
+                txt_resultado_sim_mt.color = VERDE
+            elif resultado_sim_mt.estado_resultado == "INCONCLUSO":
+                txt_resultado_sim_mt.color = AMBAR
+            else:
+                txt_resultado_sim_mt.color = ROJO
+        else:
+            txt_resultado_sim_mt.value = (
+                f"Simulación en curso… ({indice_paso_mt}/{total_pasos} pasos ejecutados)"
+            )
+            txt_resultado_sim_mt.color = AMBAR
+
+        if paso.transicion_aplicada is not None:
+            t = paso.transicion_aplicada
+            row_operacion_mt_inspect.controls = [
+                ficha(f"Estado actual: {paso.estado}", ACENTO),
+                ficha(f"Transición: {t}", MORADO),
+                ficha(f"Escribió: '{t.simbolo_escribir}'", VERDE),
+                ficha(f"Movimiento: {t.direccion_movimiento}", AMBAR),
+                ficha(f"DI: {paso.descripcion_instantanea}", TEXTO),
+            ]
+        else:
+            row_operacion_mt_inspect.controls = [
+                ficha(f"Estado inicial: {paso.estado}", ACENTO),
+                ficha(f"Leyendo: '{paso.simbolo_bajo_cabezal}'", AMBAR),
+                ficha(f"DI: {paso.descripcion_instantanea}", TEXTO),
+            ]
+
+        _renderizar_cinta_mt(paso)
+
+        filas_di = []
+        for p in resultado_sim_mt.pasos:
+            es_este = p.paso == indice_paso_mt
+            filas_di.append(
+                ft.DataRow(
+                    selected=es_este,
+                    on_select_changed=lambda _, idx=p.paso: _seleccionar_paso_mt(idx),
+                    cells=[
+                        ft.DataCell(
+                            ft.Text(
+                                f"{'▶ ' if es_este else ''}{p.paso}",
+                                weight=ft.FontWeight.BOLD if es_este else ft.FontWeight.NORMAL,
+                                color=AMBAR if es_este else TENUE,
+                            )
+                        ),
+                        ft.DataCell(ft.Text(p.estado, weight=ft.FontWeight.BOLD)),
+                        ft.DataCell(
+                            ft.Text(
+                                p.descripcion_instantanea,
+                                font_family="Consolas",
+                                color=AMBAR if es_este else TEXTO,
+                            )
+                        ),
+                        ft.DataCell(ft.Text(p.operacion_texto, size=12, color=TENUE)),
+                    ],
+                )
+            )
+        tabla_di_mt.rows = filas_di
+
+        aristas = {paso.arista_activa} if paso.arista_activa else set()
+        color_diagrama = (
+            VERDE
+            if (es_ultimo and resultado_sim_mt.estado_resultado == "ACEPTADA")
+            else (ROJO if (es_ultimo and resultado_sim_mt.estado_resultado == "RECHAZADA") else AMBAR)
+        )
+        panel_mt_sim.resaltar(
+            estados_activos={paso.estado},
+            aristas_activas=aristas,
+            color=color_diagrama,
+            es_final_aceptado=es_ultimo and resultado_sim_mt.estado_resultado == "ACEPTADA",
+        )
+        page.update()
+
+    def ejecutar_simulacion_mt(_=None):
+        nonlocal resultado_sim_mt, indice_paso_mt
+        try:
+            limite = int((input_limite_pasos_mt.value or "200").strip())
+            resultado_sim_mt = SimuladorMT.simular(
+                mt=mt_actual,
+                cadena=input_cadena_mt.value or "",
+                limite_pasos=limite,
+            )
+            indice_paso_mt = 0
+            if panel_mt_sim.objeto is not mt_actual:
+                panel_mt_sim.mostrar(mt_actual)
+            actualizar_vista_paso_mt()
+        except Exception as err:
+            _limpiar_sim_mt()
+            txt_resultado_sim_mt.value = f":( Error al simular la Máquina de Turing: {err}"
+            txt_resultado_sim_mt.color = ROJO
+            page.update()
+
+    def mt_paso_anterior_click(_):
+        nonlocal indice_paso_mt
+        if resultado_sim_mt and indice_paso_mt > 0:
+            indice_paso_mt -= 1
+            actualizar_vista_paso_mt()
+
+    def mt_paso_siguiente_click(_):
+        nonlocal indice_paso_mt
+        if resultado_sim_mt and indice_paso_mt < len(resultado_sim_mt.pasos) - 1:
+            indice_paso_mt += 1
+            actualizar_vista_paso_mt()
+
+    def mt_ejecutar_corrido_click(_):
+        nonlocal indice_paso_mt
+        if resultado_sim_mt:
+            indice_paso_mt = len(resultado_sim_mt.pasos) - 1
+            actualizar_vista_paso_mt()
+
+    def mt_reiniciar_click(_):
+        nonlocal indice_paso_mt
+        if resultado_sim_mt:
+            indice_paso_mt = 0
+            actualizar_vista_paso_mt()
+
+    btn_mt_anterior.on_click = mt_paso_anterior_click
+    btn_mt_siguiente.on_click = mt_paso_siguiente_click
+    btn_mt_corrido.on_click = mt_ejecutar_corrido_click
+    btn_mt_reiniciar.on_click = mt_reiniciar_click
+    # =========================================================================
+    # VISTAS
+    # =========================================================================
 
     def construir_vista(controles):
         return ft.Column(controles, spacing=18, scroll=ft.ScrollMode.AUTO, expand=True, visible=False)
@@ -3947,6 +4204,50 @@ def main(page: ft.Page):
                 ),
             ]
         ),
+        # ----------------------------------------- P8 · 2.2 Simulación gráfica MT
+        "mt_sim": construir_vista(
+            [
+                encabezado_vista(
+                    "Máquina de Turing — 2.2 Simulación gráfica",
+                    "Avanza o retrocede paso a paso o ejecuta de corrido observando la cinta infinita, la cabeza lectora, el diagrama resaltado y las descripciones instantáneas.",
+                ),
+                tarjeta(
+                    [
+                        fila_botones(
+                            input_cadena_mt,
+                            input_limite_pasos_mt,
+                            boton_primario(
+                                "Simular cadena",
+                                ft.icons.PLAY_ARROW,
+                                on_click=ejecutar_simulacion_mt,
+                            ),
+                            btn_mt_anterior,
+                            btn_mt_siguiente,
+                            btn_mt_corrido,
+                            btn_mt_reiniciar,
+                        ),
+                        txt_info_paso_mt,
+                        txt_resultado_sim_mt,
+                        row_operacion_mt_inspect,
+                    ],
+                    "Control de ejecución y límite de parada",
+                    icono=ft.icons.PLAY_ARROW,
+                ),
+                tarjeta(
+                    [row_cinta_visual_mt],
+                    "Cinta de lectura / escritura (expansión dinámica hacia ambos lados)",
+                    "La celda marcada indica la posición actual de la cabeza",
+                    icono=ft.icons.LINEAR_SCALE,
+                ),
+                panel_mt_sim.card,
+                tarjeta(
+                    [con_scroll_horizontal(tabla_di_mt)],
+                    "Sucesión de Descripciones Instantáneas (DI)",
+                    "Haz clic en cualquier fila para saltar directamente a ese paso",
+                    icono=ft.icons.FORMAT_LIST_NUMBERED,
+                ),
+            ]
+        ),
     }
     
     # =========================================================================
@@ -4013,6 +4314,7 @@ def main(page: ft.Page):
             "Máquina de Turing",
             [
                 ("Definición de la máquina (2.1)", ft.icons.MEMORY, "mt_def"),
+                ("Simulación gráfica (2.2)", ft.icons.PLAY_CIRCLE_OUTLINE, "mt_sim"),
             ],
         ),
         ("Herramientas", [("Operaciones avanzadas", ft.icons.CALCULATE, "operaciones")]),
